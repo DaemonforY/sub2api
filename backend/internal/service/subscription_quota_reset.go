@@ -33,29 +33,59 @@ const SettingKeySubscriptionQuotaReset = "subscription_quota_reset_settings"
 // QuotaResetSettings: admin knobs for 重置今日额度.
 type QuotaResetSettings struct {
 	Enabled bool `json:"enabled"`
-	// PricePerUSD: CNY charged per dollar of the group's daily limit.
+	// PricePerUSD: CNY charged per dollar of the group's daily limit (platforms without a rule).
 	PricePerUSD float64 `json:"price_per_usd"`
-	// MaxPerDay: resets one subscription may buy per day.
+	// MaxPerDay: resets one subscription may buy per day (platforms without a rule).
 	MaxPerDay int `json:"max_per_day"`
-	// Platforms the reset is sold for (group platform). Claude upstream costs ~¥1/$, so it is off by default.
+	// Platforms the reset is sold for (group platform). Claude runs on the operator's own account, so it is off by default.
 	Platforms []string `json:"platforms"`
+	// PlatformRules override price / count per group platform and can hold sales back while the
+	// group's upstream accounts are near their weekly window (see QuotaResetPlatformRule).
+	PlatformRules map[string]QuotaResetPlatformRule `json:"platform_rules"`
 	// WeChatNotice: when a subscription first hits a limit each day, send its owner a 公众号 客服消息
 	// with a link to buy the reset (only reaches users who talked to the 公众号 in the last 48 h).
 	WeChatNotice bool `json:"wechat_notice"`
 }
 
+// QuotaResetPlatformRule: per-platform overrides. Zero fields fall back to the global values.
+type QuotaResetPlatformRule struct {
+	// PricePerUSD: CNY per daily-limit dollar for this platform (0 = global PricePerUSD).
+	PricePerUSD float64 `json:"price_per_usd"`
+	// MaxPerDay: resets per subscription per day for this platform (0 = global MaxPerDay).
+	MaxPerDay int `json:"max_per_day"`
+	// MaxAccountUsagePercent: sell a reset only while at least one account of the group can be
+	// scheduled now and its upstream 7-day window is used below this percent (0 = no check).
+	// A reset sells a whole extra day; with a near-full weekly window the user would pay and get errors.
+	MaxAccountUsagePercent int `json:"max_account_usage_percent"`
+}
+
+// defaultQuotaResetPlatformRules apply whenever the stored settings have no rule for the platform,
+// so turning a platform on never sells it at the Codex price. Claude (group 9) runs on the
+// operator's own Max 20x account: about $350 standard per week, ≈ ¥0.85 per $ at full use,
+// against ¥2 per $ on Claude-按量. ¥1.2 per $ (group 9: $50 → ¥60) covers cost and stays below 按量.
+func defaultQuotaResetPlatformRules() map[string]QuotaResetPlatformRule {
+	return map[string]QuotaResetPlatformRule{
+		PlatformAnthropic: {PricePerUSD: 1.2, MaxPerDay: 1, MaxAccountUsagePercent: 80},
+	}
+}
+
 // DefaultQuotaResetSettings: on for Codex (OpenAI) subscriptions at ¥0.5 per daily-limit dollar, once a day.
 func DefaultQuotaResetSettings() *QuotaResetSettings {
-	return &QuotaResetSettings{Enabled: true, PricePerUSD: 0.5, MaxPerDay: 1, Platforms: []string{PlatformOpenAI}, WeChatNotice: true}
+	return &QuotaResetSettings{Enabled: true, PricePerUSD: 0.5, MaxPerDay: 1, Platforms: []string{PlatformOpenAI}, PlatformRules: defaultQuotaResetPlatformRules(), WeChatNotice: true}
+}
+
+func clampQuotaResetMaxPerDay(n int) int {
+	if n < 1 {
+		return 1
+	}
+	if n > 20 {
+		return 20
+	}
+	return n
 }
 
 func (q *QuotaResetSettings) normalize() {
-	if q.MaxPerDay < 1 {
-		q.MaxPerDay = 1
-	}
-	if q.MaxPerDay > 20 {
-		q.MaxPerDay = 20
-	}
+	q.MaxPerDay = clampQuotaResetMaxPerDay(q.MaxPerDay)
 	clean := make([]string, 0, len(q.Platforms))
 	for _, p := range q.Platforms {
 		p = strings.ToLower(strings.TrimSpace(p))
@@ -64,6 +94,65 @@ func (q *QuotaResetSettings) normalize() {
 		}
 	}
 	q.Platforms = clean
+	rules := make(map[string]QuotaResetPlatformRule, len(q.PlatformRules)+1)
+	for p, r := range q.PlatformRules {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if p == "" {
+			continue
+		}
+		if math.IsNaN(r.PricePerUSD) || math.IsInf(r.PricePerUSD, 0) || r.PricePerUSD < 0 {
+			r.PricePerUSD = 0
+		}
+		if r.MaxPerDay < 0 {
+			r.MaxPerDay = 0
+		}
+		if r.MaxPerDay > 0 {
+			r.MaxPerDay = clampQuotaResetMaxPerDay(r.MaxPerDay)
+		}
+		r.MaxAccountUsagePercent = min(max(r.MaxAccountUsagePercent, 0), 100)
+		rules[p] = r
+	}
+	// A platform with a default rule never falls back to the global (Codex) price or count:
+	// a missing rule, or a cleared price / count, takes the default. The capacity check may be
+	// turned off explicitly (0).
+	for p, d := range defaultQuotaResetPlatformRules() {
+		r, ok := rules[p]
+		if !ok {
+			rules[p] = d
+			continue
+		}
+		if r.PricePerUSD <= 0 {
+			r.PricePerUSD = d.PricePerUSD
+		}
+		if r.MaxPerDay <= 0 {
+			r.MaxPerDay = d.MaxPerDay
+		}
+		rules[p] = r
+	}
+	q.PlatformRules = rules
+}
+
+// quotaResetTerms: the price per dollar, daily count and capacity check that apply to platform.
+type quotaResetTerms struct {
+	PricePerUSD            float64
+	MaxPerDay              int
+	MaxAccountUsagePercent int
+}
+
+func (q *QuotaResetSettings) termsFor(platform string) quotaResetTerms {
+	t := quotaResetTerms{PricePerUSD: q.PricePerUSD, MaxPerDay: q.MaxPerDay}
+	r, ok := q.PlatformRules[strings.ToLower(strings.TrimSpace(platform))]
+	if !ok {
+		return t
+	}
+	if r.PricePerUSD > 0 {
+		t.PricePerUSD = r.PricePerUSD
+	}
+	if r.MaxPerDay > 0 {
+		t.MaxPerDay = r.MaxPerDay
+	}
+	t.MaxAccountUsagePercent = r.MaxAccountUsagePercent
+	return t
 }
 
 // GetQuotaResetSettings returns the stored settings, or the defaults when none are stored.
@@ -89,8 +178,16 @@ func (s *PaymentConfigService) SetQuotaResetSettings(ctx context.Context, in *Qu
 	if in == nil {
 		return nil, infraerrors.BadRequest("INVALID_INPUT", "settings required")
 	}
-	if math.IsNaN(in.PricePerUSD) || math.IsInf(in.PricePerUSD, 0) || in.PricePerUSD <= 0 || in.PricePerUSD > 100 {
+	if !validQuotaResetPrice(in.PricePerUSD, false) {
 		return nil, infraerrors.BadRequest("INVALID_PRICE", "price_per_usd must be between 0 and 100")
+	}
+	for p, r := range in.PlatformRules {
+		if !validQuotaResetPrice(r.PricePerUSD, true) {
+			return nil, infraerrors.BadRequest("INVALID_PRICE", fmt.Sprintf("platform_rules.%s.price_per_usd must be between 0 and 100", p))
+		}
+		if r.MaxAccountUsagePercent < 0 || r.MaxAccountUsagePercent > 100 {
+			return nil, infraerrors.BadRequest("INVALID_INPUT", fmt.Sprintf("platform_rules.%s.max_account_usage_percent must be between 0 and 100", p))
+		}
 	}
 	in.normalize()
 	data, err := json.Marshal(in)
@@ -103,6 +200,14 @@ func (s *PaymentConfigService) SetQuotaResetSettings(ctx context.Context, in *Qu
 	return in, nil
 }
 
+// validQuotaResetPrice: a finite rate in (0, 100]; zeroOK allows 0 ("use the global rate").
+func validQuotaResetPrice(v float64, zeroOK bool) bool {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
+		return false
+	}
+	return v > 0 || zeroOK
+}
+
 // Reasons a subscription can't buy a reset right now (QuotaResetQuote.Reason).
 const (
 	QuotaResetReasonDisabled     = "disabled"       // feature off
@@ -111,6 +216,7 @@ const (
 	QuotaResetReasonNoDailyLimit = "no_daily_limit" // nothing to price or reset
 	QuotaResetReasonNotBlocked   = "not_blocked"    // usable now; offered once a limit is used up
 	QuotaResetReasonMaxReached   = "max_reached"    // today's resets used up
+	QuotaResetReasonCapacity     = "capacity"       // the group's upstream accounts are near their weekly window
 )
 
 // QuotaResetQuote describes whether and for how much one subscription can buy a reset.
@@ -123,6 +229,7 @@ type QuotaResetQuote struct {
 	CanBuy         bool       `json:"can_buy"`
 	Reason         string     `json:"reason"`
 	Price          float64    `json:"price"`
+	PricePerUSD    float64    `json:"price_per_usd"`
 	BalancePrice   float64    `json:"balance_price"`
 	DailyLimitUSD  float64    `json:"daily_limit_usd"`
 	MaxPerDay      int        `json:"max_per_day"`
@@ -159,13 +266,20 @@ func subscriptionBlockedAt(sub *UserSubscription, group *Group, now time.Time) b
 		(group.HasMonthlyLimit() && monthly >= *group.MonthlyLimitUSD)
 }
 
+// quotaResetCapacityFunc reports whether the group's upstream can still serve a reset day (see
+// QuotaResetPlatformRule.MaxAccountUsagePercent). nil means no check.
+type quotaResetCapacityFunc func(groupID int64, maxUsagePercent int) bool
+
 // buildQuotaResetQuote decides eligibility and price for one active subscription.
-func buildQuotaResetQuote(sub *UserSubscription, group *Group, settings *QuotaResetSettings, cfg *PaymentConfig, now time.Time) QuotaResetQuote {
+func buildQuotaResetQuote(sub *UserSubscription, group *Group, settings *QuotaResetSettings, cfg *PaymentConfig, now time.Time, capacity quotaResetCapacityFunc) QuotaResetQuote {
 	q := QuotaResetQuote{SubscriptionID: sub.ID, GroupID: sub.GroupID, MaxPerDay: settings.MaxPerDay}
 	if group == nil {
 		q.Reason = QuotaResetReasonNotSupported
 		return q
 	}
+	terms := settings.termsFor(group.Platform)
+	q.MaxPerDay = terms.MaxPerDay
+	q.PricePerUSD = terms.PricePerUSD
 	q.GroupName = group.Name
 	q.ResetActive = sub.DailyResetActiveAt(now)
 	if q.ResetActive {
@@ -176,7 +290,7 @@ func buildQuotaResetQuote(sub *UserSubscription, group *Group, settings *QuotaRe
 	q.Blocked = subscriptionBlockedAt(sub, group, now)
 	if group.HasDailyLimit() {
 		q.DailyLimitUSD = *group.DailyLimitUSD
-		q.Price = quotaResetPrice(q.DailyLimitUSD, settings.PricePerUSD)
+		q.Price = quotaResetPrice(q.DailyLimitUSD, terms.PricePerUSD)
 		if cfg != nil {
 			q.BalancePrice = calculateCreditedBalance(q.Price, cfg.BalanceRechargeMultiplier)
 		}
@@ -196,14 +310,80 @@ func buildQuotaResetQuote(sub *UserSubscription, group *Group, settings *QuotaRe
 	}
 	q.Available = true
 	switch {
-	case q.ResetsToday >= settings.MaxPerDay:
+	case q.ResetsToday >= q.MaxPerDay:
 		q.Reason = QuotaResetReasonMaxReached
+	case terms.MaxAccountUsagePercent > 0 && capacity != nil && !capacity(group.ID, terms.MaxAccountUsagePercent):
+		q.Reason = QuotaResetReasonCapacity
 	case !q.Blocked:
 		q.Reason = QuotaResetReasonNotBlocked
 	default:
 		q.CanBuy = true
 	}
 	return q
+}
+
+// quotaResetAccountLister lists a group's upstream accounts (AccountRepository).
+type quotaResetAccountLister interface {
+	ListByGroup(ctx context.Context, groupID int64) ([]Account, error)
+}
+
+// SetQuotaResetAccounts installs the account lister the capacity check reads.
+func (s *PaymentService) SetQuotaResetAccounts(accounts quotaResetAccountLister) {
+	if s != nil {
+		s.quotaResetAccounts = accounts
+	}
+}
+
+// quotaResetCapacity: a check bound to ctx/now; nil when no account lister is installed.
+func (s *PaymentService) quotaResetCapacity(ctx context.Context, now time.Time) quotaResetCapacityFunc {
+	if s == nil || s.quotaResetAccounts == nil {
+		return nil
+	}
+	return func(groupID int64, maxUsagePercent int) bool {
+		accounts, err := s.quotaResetAccounts.ListByGroup(ctx, groupID)
+		if err != nil {
+			slog.Warn("quota reset: list group accounts failed", "groupID", groupID, "error", err)
+			return false
+		}
+		return groupHasResetCapacity(accounts, maxUsagePercent, now)
+	}
+}
+
+// groupHasResetCapacity: some account can be scheduled now and its 7-day window is below maxUsagePercent.
+func groupHasResetCapacity(accounts []Account, maxUsagePercent int, now time.Time) bool {
+	for i := range accounts {
+		a := &accounts[i]
+		if !a.IsSchedulable() {
+			continue
+		}
+		if accountWeeklyUsedPercent(a, now) < float64(maxUsagePercent) {
+			return true
+		}
+	}
+	return false
+}
+
+// accountWeeklyUsedPercent: the account's upstream 7-day window use (0–100) from its last usage
+// snapshot, 0 when unknown or the window already reset. The 5-hour window is left out on purpose:
+// it recovers within the reset day.
+func accountWeeklyUsedPercent(a *Account, now time.Time) float64 {
+	var cands []*accountSchedulingThresholdCandidate
+	switch strings.ToLower(a.Platform) {
+	case PlatformAnthropic:
+		cands = anthropicThresholdCandidates(a)
+	case PlatformOpenAI:
+		cands = openAIThresholdCandidates(a, now)
+	}
+	for _, c := range cands {
+		if c == nil || c.window != "7d" {
+			continue
+		}
+		if c.until != nil && !c.until.After(now) {
+			return 0
+		}
+		return c.usedPercent
+	}
+	return 0
 }
 
 // QuotaResetOverview is what the subscriptions page and checkout read.
@@ -230,6 +410,7 @@ func (s *PaymentService) QuotaResetOverview(ctx context.Context, userID int64) (
 		return nil, err
 	}
 	now := time.Now()
+	capacity := s.quotaResetCapacity(ctx, now)
 	seen := map[int64]bool{}
 	for i := range subs {
 		groupID := subs[i].GroupID
@@ -246,7 +427,7 @@ func (s *PaymentService) QuotaResetOverview(ctx context.Context, userID int64) (
 		if gerr != nil {
 			group = nil
 		}
-		out.Items = append(out.Items, buildQuotaResetQuote(sub, group, settings, cfg, now))
+		out.Items = append(out.Items, buildQuotaResetQuote(sub, group, settings, cfg, now, capacity))
 	}
 	return out, nil
 }
@@ -255,6 +436,7 @@ var (
 	ErrQuotaResetUnavailable = infraerrors.BadRequest("QUOTA_RESET_UNAVAILABLE", "这个订阅现在不能重置今日额度")
 	ErrQuotaResetNotBlocked  = infraerrors.BadRequest("QUOTA_RESET_NOT_NEEDED", "订阅额度还没用完，用完后再重置今日额度")
 	ErrQuotaResetMaxReached  = infraerrors.BadRequest("QUOTA_RESET_MAX_REACHED", "今天的重置次数已用完，0 点后额度会自动恢复")
+	ErrQuotaResetCapacity    = infraerrors.BadRequest("QUOTA_RESET_CAPACITY", "这个分组的上游本周容量快用完了，今天暂时不能重置今日额度，0 点后额度会自动恢复")
 )
 
 // quoteForPurchase re-checks eligibility server-side; the order price always comes from here.
@@ -270,13 +452,16 @@ func (s *PaymentService) quoteForPurchase(ctx context.Context, userID, groupID i
 	if err != nil || group == nil || !group.IsSubscriptionType() {
 		return nil, nil, ErrQuotaResetUnavailable
 	}
-	q := buildQuotaResetQuote(sub, group, s.configService.GetQuotaResetSettings(ctx), cfg, time.Now())
+	now := time.Now()
+	q := buildQuotaResetQuote(sub, group, s.configService.GetQuotaResetSettings(ctx), cfg, now, s.quotaResetCapacity(ctx, now))
 	if !q.CanBuy {
 		switch q.Reason {
 		case QuotaResetReasonNotBlocked:
 			return nil, nil, ErrQuotaResetNotBlocked
 		case QuotaResetReasonMaxReached:
 			return nil, nil, ErrQuotaResetMaxReached
+		case QuotaResetReasonCapacity:
+			return nil, nil, ErrQuotaResetCapacity
 		}
 		return nil, nil, ErrQuotaResetUnavailable
 	}
@@ -296,8 +481,8 @@ func (s *PaymentService) SubscriptionLimitHit(ctx context.Context, sub *UserSubs
 	}
 	settings := s.configService.GetQuotaResetSettings(ctx)
 	now := time.Now()
-	q := buildQuotaResetQuote(sub, group, settings, cfg, now)
-	if !q.Available || q.ResetsToday >= q.MaxPerDay || q.Price <= 0 {
+	q := buildQuotaResetQuote(sub, group, settings, cfg, now, s.quotaResetCapacity(ctx, now))
+	if !q.Available || q.ResetsToday >= q.MaxPerDay || q.Reason == QuotaResetReasonCapacity || q.Price <= 0 {
 		return 0
 	}
 	if settings.WeChatNotice {

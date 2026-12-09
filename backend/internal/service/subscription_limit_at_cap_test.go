@@ -123,3 +123,49 @@ func TestBillingRouteMovesOnWhenOwnSubscriptionIsExactlyAtLimit(t *testing.T) {
 		require.Nil(t, route([]UserSubscription{sub(oldGroup.ID, daily-0.01, weekly-0.01, monthly-0.01)}, true))
 	})
 }
+
+// A Claude-按量 key whose owner's 月卡 is used up fails for balance; UsedUpSubscription finds that
+// 月卡 so the error can offer 「重置今日额度」. A usable one, another platform's, or smart billing off: none.
+func TestBillingRouteUsedUpSubscription(t *testing.T) {
+	daily, weekly, monthly := 50.0, 200.0, 750.0
+	claudeSub := Group{ID: 9, Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription,
+		DailyLimitUSD: &daily, WeeklyLimitUSD: &weekly, MonthlyLimitUSD: &monthly, SortOrder: 10}
+	codexSub := Group{ID: 2, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription,
+		DailyLimitUSD: &daily, WeeklyLimitUSD: &weekly, MonthlyLimitUSD: &monthly, SortOrder: 10}
+	claudePayg := Group{ID: 10, Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard, SortOrder: 20}
+
+	now := time.Now()
+	windowStart := startOfDay(now)
+	sub := func(groupID int64, dailyUsed, weeklyUsed float64) UserSubscription {
+		return UserSubscription{
+			UserID: 1, GroupID: groupID, Status: SubscriptionStatusActive,
+			StartsAt: now.Add(-24 * time.Hour), ExpiresAt: now.Add(10 * 24 * time.Hour),
+			DailyWindowStart: &windowStart, WeeklyWindowStart: &windowStart, MonthlyWindowStart: &windowStart,
+			DailyUsageUSD: dailyUsed, WeeklyUsageUSD: weeklyUsed, MonthlyUsageUSD: weeklyUsed,
+		}
+	}
+	find := func(subs []UserSubscription, settings *settingRepoStub) *Group {
+		subSvc := NewSubscriptionService(groupRepoNoop{}, atCapSubRepo{subs: subs}, nil, nil, nil)
+		svc := NewBillingRouteService(subSvc, atCapGroupRepo{groups: []Group{claudeSub, codexSub, claudePayg}}, settings)
+		s, g := svc.UsedUpSubscription(context.Background(), &User{ID: 1}, PlatformAnthropic)
+		if s == nil {
+			require.Nil(t, g)
+			return nil
+		}
+		require.Equal(t, g.ID, s.GroupID)
+		return g
+	}
+
+	g := find([]UserSubscription{sub(claudeSub.ID, daily, 120)}, &settingRepoStub{})
+	require.NotNil(t, g)
+	require.Equal(t, claudeSub.ID, g.ID)
+	g = find([]UserSubscription{sub(claudeSub.ID, 10, weekly)}, &settingRepoStub{})
+	require.NotNil(t, g, "weekly used up")
+
+	require.Nil(t, find([]UserSubscription{sub(claudeSub.ID, 10, 20)}, &settingRepoStub{}), "still usable")
+	require.Nil(t, find([]UserSubscription{sub(codexSub.ID, daily, 120)}, &settingRepoStub{}), "other platform")
+	require.Nil(t, find([]UserSubscription{sub(claudeSub.ID, daily, 120)}, &settingRepoStub{values: map[string]string{SettingKeySmartBillingEnabled: "false"}}), "smart billing off")
+	var nilSvc *BillingRouteService
+	s, _ := nilSvc.UsedUpSubscription(context.Background(), &User{ID: 1}, PlatformAnthropic)
+	require.Nil(t, s)
+}

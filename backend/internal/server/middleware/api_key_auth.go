@@ -313,7 +313,15 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			} else {
 				// 非订阅模式 或 订阅模式但 subscriptionService 未注入：回退到余额检查
 				if apiKeyBalanceBelowAuthThreshold(apiKey.User.Balance, cfg) {
-					AbortWithError(c, 403, "INSUFFICIENT_BALANCE", insufficientBalanceMessage(apiKey.User.Balance))
+					msg := insufficientBalanceMessage(apiKey.User.Balance)
+					// Smart billing put this request on balance because the user's subscription of this
+					// platform is used up: offer the 「重置今日额度」 for it as well.
+					if apiKey.Group != nil {
+						if sub, group := billingRoute.UsedUpSubscription(c.Request.Context(), apiKey.User, apiKey.Group.Platform); sub != nil {
+							msg = withQuotaResetHint(msg, service.QuotaResetHintText(subscriptionService.SubscriptionLimitHit(c.Request.Context(), sub, group)))
+						}
+					}
+					AbortWithError(c, 403, "INSUFFICIENT_BALANCE", msg)
 					return
 				}
 			}

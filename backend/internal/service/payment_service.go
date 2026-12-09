@@ -220,6 +220,8 @@ type PaymentService struct {
 	limitNoticeMu   sync.Mutex
 	limitNoticeDay  string
 	limitNoticeSent map[string]struct{}
+	// quotaResetAccounts: group accounts for the 重置今日额度 capacity check (see SetQuotaResetAccounts).
+	quotaResetAccounts quotaResetAccountLister
 }
 
 // SetShadowGuard installs the 静默限制 payment checks.

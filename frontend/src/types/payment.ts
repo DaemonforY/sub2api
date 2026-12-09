@@ -163,7 +163,7 @@ export interface BalanceSubscriptionResult {
 }
 
 /** Why a subscription can't buy a 今日额度重置 right now ('' = it can). */
-export type QuotaResetReason = '' | 'disabled' | 'not_supported' | 'one_time' | 'no_daily_limit' | 'not_blocked' | 'max_reached'
+export type QuotaResetReason = '' | 'disabled' | 'not_supported' | 'one_time' | 'no_daily_limit' | 'not_blocked' | 'max_reached' | 'capacity'
 
 /** GET /payment/quota-reset item: the 重置今日额度 offer for one active subscription. */
 export interface QuotaResetQuote {
@@ -178,6 +178,8 @@ export interface QuotaResetQuote {
   reason: QuotaResetReason
   /** CNY */
   price: number
+  /** CNY per USD of daily limit used for this group's platform */
+  price_per_usd: number
   balance_price: number
   daily_limit_usd: number
   max_per_day: number

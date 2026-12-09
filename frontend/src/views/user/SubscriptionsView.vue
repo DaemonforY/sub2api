@@ -251,6 +251,13 @@
               >
                 {{ t('quotaReset.maxReached', { n: quoteFor(subscription)!.max_per_day }) }}
               </p>
+              <p
+                v-else-if="quoteFor(subscription)!.blocked && quoteFor(subscription)!.reason === 'capacity'"
+                class="text-xs text-gray-500 dark:text-dark-400"
+                data-testid="quota-reset-capacity"
+              >
+                {{ t('quotaReset.reasons.capacity') }}
+              </p>
             </template>
 
             <!-- No limits configured - Unlimited badge -->

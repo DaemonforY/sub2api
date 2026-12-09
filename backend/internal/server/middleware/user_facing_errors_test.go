@@ -58,3 +58,11 @@ func TestWithQuotaResetHint(t *testing.T) {
 		t.Fatal("empty hint must leave the message alone")
 	}
 }
+
+// A Claude-按量 key that failed for balance while the 月卡 is used up names the reset too.
+func TestInsufficientBalanceWithQuotaResetHint(t *testing.T) {
+	got := withQuotaResetHint(insufficientBalanceMessage(0), service.QuotaResetHintText(60))
+	if !strings.Contains(got, "花 ¥60 重置今日额度") || !strings.HasSuffix(got, "（Insufficient account balance）") {
+		t.Fatalf("unexpected message: %s", got)
+	}
+}

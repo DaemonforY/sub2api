@@ -54,12 +54,23 @@ export interface UpdatePaymentConfigRequest {
 }
 
 /** GET/PUT /admin/payment/quota-reset: paid 重置今日额度 for subscriptions */
+export interface QuotaResetPlatformRule {
+  /** CNY per USD of daily limit for this platform (0 = global price_per_usd) */
+  price_per_usd: number
+  /** Resets per subscription per day (0 = global max_per_day) */
+  max_per_day: number
+  /** Sell only while some group account is schedulable and its upstream 7-day window is below this % (0 = no check) */
+  max_account_usage_percent: number
+}
+
 export interface QuotaResetSettings {
   enabled: boolean
   /** Price in CNY per USD of the group's daily limit */
   price_per_usd: number
   max_per_day: number
   platforms: string[]
+  /** Per-platform overrides keyed by group platform; 0 fields fall back to the global values. */
+  platform_rules?: Record<string, QuotaResetPlatformRule>
   /** Send a once-a-day WeChat message with the checkout link when a subscription hits its limit */
   wechat_notice: boolean
 }

@@ -109,7 +109,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	canvasMembershipService := service.ProvideCanvasMembershipService(canvasMembershipRepository, settingRepository)
 	cardGoodsRepository := repository.NewCardGoodsRepository(db)
 	cardGoodsService := service.NewCardGoodsService(cardGoodsRepository, secretEncryptor)
-	paymentService := service.ProvidePaymentService(client, registry, defaultLoadBalancer, redeemService, subscriptionService, paymentConfigService, userRepository, groupRepository, affiliateService, notificationEmailService, growthService, courseService, canvasMembershipService, cardGoodsService)
+	paymentService := service.ProvidePaymentService(client, registry, defaultLoadBalancer, redeemService, subscriptionService, paymentConfigService, userRepository, groupRepository, affiliateService, notificationEmailService, growthService, courseService, canvasMembershipService, cardGoodsService, accountRepository)
 	userShadowService := service.ProvideUserShadowService(userShadowRepository, growthService, billingCacheService, subscriptionService, affiliateService, paymentService)
 	signupTrialGuard := service.NewSignupTrialGuard(signupFingerprintRepository, growthService, userShadowService)
 	signupTrialStartRepository := repository.NewSignupTrialStartRepository(db)

@@ -222,6 +222,9 @@
                 <span class="text-2xl font-bold text-primary-600 dark:text-primary-400" data-testid="quota-reset-price">{{ formatCny(quotaResetQuote.price) }}</span>
               </div>
               <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ t('quotaReset.rule', { limit: formatUsdLimit(quotaResetQuote.daily_limit_usd) }) }}</p>
+              <p v-if="quotaResetQuote.price_per_usd > 0" class="mt-1 text-xs text-gray-400 dark:text-gray-500" data-testid="quota-reset-price-rule">
+                {{ t('quotaReset.priceRule', { limit: formatUsdLimit(quotaResetQuote.daily_limit_usd), coef: quotaResetQuote.price_per_usd, price: formatUsdLimit(quotaResetQuote.price) }) }}
+              </p>
             </div>
             <div v-if="!quotaResetQuote.can_buy" class="card p-6 text-center text-sm text-gray-600 dark:text-gray-300" data-testid="quota-reset-reason">
               {{ quotaResetReasonText }}

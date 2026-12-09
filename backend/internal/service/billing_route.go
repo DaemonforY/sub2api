@@ -174,6 +174,38 @@ func (s *BillingRouteService) usableSubscriptionGroup(ctx context.Context, user 
 	return nil
 }
 
+// UsedUpSubscription: the user's first active subscription on platform that is past one of its
+// limits (by the groups' sort order), with its group — what a 「重置今日额度」 would unblock when a
+// pay-as-you-go key fails for balance. nil when smart billing is off or none is used up.
+func (s *BillingRouteService) UsedUpSubscription(ctx context.Context, user *User, platform string) (*UserSubscription, *Group) {
+	if s == nil || s.subs == nil || s.groups == nil || user == nil || !s.Enabled(ctx) {
+		return nil, nil
+	}
+	subs := s.activeSubs(ctx, user.ID)
+	if len(subs) == 0 {
+		return nil, nil
+	}
+	byID := s.activeGroups(ctx)
+	var groups []Group
+	for _, sub := range subs {
+		g, ok := byID[sub.GroupID]
+		if !ok || !g.IsSubscriptionType() || g.Platform != platform {
+			continue
+		}
+		groups = append(groups, g)
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].SortOrder < groups[j].SortOrder })
+	for i := range groups {
+		g := groups[i]
+		sub, err := s.subs.GetActiveSubscription(ctx, user.ID, g.ID)
+		if err != nil || sub == nil || s.subscriptionUsable(ctx, user.ID, &g) {
+			continue
+		}
+		return sub, &g
+	}
+	return nil, nil
+}
+
 // DefaultPayAsYouGoGroup is where a new key goes by default: the platform's first active
 // pay-as-you-go group the user may use (nil when there is none).
 func (s *BillingRouteService) DefaultPayAsYouGoGroup(ctx context.Context, user *User, platform string) *Group {
