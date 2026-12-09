@@ -2,6 +2,7 @@ export default {
   quotaReset: {
     button: '重置今日额度 ¥{price}',
     boostActive: '今日已重置：今天只看日额度，不计入周/月额度，00:00 结束',
+    advanceHint: '额度用完后，可以花 ¥{price} 重置今日额度：今天的用量从 0 重新算，而且不计入周 / 月额度',
     maxReached: '今天的重置次数已用完（每天最多 {n} 次），00:00 后额度自动恢复',
     rule: '把今天已用的额度清零，今天可以再用 ${limit}。重置后的用量不计入本周 / 本月额度，今天只看日额度（本周或本月额度用完也能继续用），今晚 00:00 自动结束。',
     priceRule: '价格 = 日额度 ${limit} × {coef} = ¥{price}',

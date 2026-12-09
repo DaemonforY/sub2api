@@ -2,6 +2,7 @@ export default {
   quotaReset: {
     button: 'Reset today\'s quota ¥{price}',
     boostActive: 'Reset today: only the daily limit applies today and usage doesn\'t count toward the weekly/monthly limits. Ends at 00:00',
+    advanceHint: 'When your quota runs out, you can reset today\'s quota for ¥{price}: today\'s usage starts again from 0 and doesn\'t count toward the weekly / monthly limits',
     maxReached: 'Today\'s resets are used up (max {n} per day). The quota comes back at 00:00',
     rule: 'Clears today\'s usage so you can use another ${limit} today. Usage after the reset doesn\'t count toward the weekly / monthly limits, and only the daily limit applies today (so it works even if this week\'s or month\'s quota is used up). Ends at 00:00 tonight.',
     priceRule: 'Price = daily limit ${limit} × {coef} = ¥{price}',

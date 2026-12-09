@@ -258,6 +258,13 @@
               >
                 {{ t('quotaReset.reasons.capacity') }}
               </p>
+              <p
+                v-else-if="quoteFor(subscription)!.reason === 'not_blocked' && quoteFor(subscription)!.price > 0"
+                class="text-xs text-gray-500 dark:text-dark-400"
+                data-testid="quota-reset-advance"
+              >
+                {{ t('quotaReset.advanceHint', { price: formatPrice(quoteFor(subscription)!.price) }) }}
+              </p>
             </template>
 
             <!-- No limits configured - Unlimited badge -->
