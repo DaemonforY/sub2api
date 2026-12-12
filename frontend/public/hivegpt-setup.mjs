@@ -46,8 +46,11 @@ const RC_MARK_BEGIN = '# >>> HiveGPT >>>'
 const RC_MARK_END = '# <<< HiveGPT <<<'
 const RC_COMMENT = '# [HiveGPT 已注释，恢复请运行 --restore] '
 
+// The user's shell PATH, before we prepend our own dirs: launchers go into one of these so the
+// terminal that ran `curl | bash` can use the new commands without reopening.
+const SHELL_PATH_DIRS = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
 // npm postinstall scripts and codex.js (#!/usr/bin/env node) need this Node on PATH.
-process.env.PATH = unique([path.dirname(process.execPath), NPM_BIN, ...(process.env.PATH || '').split(path.delimiter)]).join(path.delimiter)
+process.env.PATH =unique([path.dirname(process.execPath), NPM_BIN, ...(process.env.PATH || '').split(path.delimiter)]).join(path.delimiter)
 
 const CLAUDE_AUTH_VARS = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']
 const CLAUDE_MODEL_VARS = [
@@ -478,6 +481,55 @@ function persistPath(dirs) {
       backupFile(fish)
       writeFileSafe(fish, content)
     }
+  }
+}
+
+let linkedIntoShellPath = false
+
+/**
+ * Rc-file PATH changes only reach new shells, but users type `codex` in the same terminal right
+ * away ("Command 'codex' not found", 2026-12-12, Linux root over SSH). Puts a small launcher for
+ * each command we installed into a writable dir already on the shell's PATH (/usr/local/bin for
+ * root, ~/.local/bin when present). Never overwrites a file that isn't ours; --restore deletes them.
+ */
+function linkIntoShellPath(names) {
+  if (IS_WIN) return
+  const targets = [...new Set(['/usr/local/bin', path.join(HOME, '.local', 'bin'), path.join(HOME, 'bin')])]
+  const dir = targets.find((d) => {
+    if (!SHELL_PATH_DIRS.some((p) => path.resolve(p) === d)) return false
+    try {
+      fs.accessSync(d, fs.constants.W_OK)
+      return fs.statSync(d).isDirectory()
+    } catch {
+      return false
+    }
+  })
+  if (!dir) return
+  const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`
+  const nodeDir = nodeBinDirToPersist()
+  const prefix = [NPM_BIN, nodeDir].filter(Boolean).map(q).join(':')
+  const linked = []
+  for (const name of names) {
+    const real = path.join(NPM_BIN, name)
+    if (!isFile(real)) continue
+    const target = path.join(dir, name)
+    if (exists(target) && !(isFile(target) && readText(target).includes(RC_MARK_BEGIN))) continue
+    const content = `#!/bin/sh\n${RC_MARK_BEGIN} 启动 ${real}（--restore 会删除这个文件）\nPATH=${prefix}:"$PATH"\nexport PATH\nexec ${q(real)} "$@"\n`
+    if (isFile(target) && readText(target) === content) {
+      linked.push(name)
+      continue
+    }
+    try {
+      backupFile(target)
+      writeFileSafe(target, content, 0o755)
+      linked.push(name)
+    } catch (error) {
+      warn(`没能在 ${dir} 里放 ${name} 的启动文件：${error.message}`)
+    }
+  }
+  if (linked.length) {
+    linkedIntoShellPath = true
+    ok(`已在 ${dir} 里放好 ${linked.join('、')} 的启动文件，这个窗口里现在就能用`)
   }
 }
 
@@ -1122,6 +1174,7 @@ async function main() {
   const nodeDir = nodeBinDirToPersist()
   if (pathDirs.length && nodeDir) pathDirs.push(nodeDir)
   if (pathDirs.length) await attempt('PATH', () => persistPath(unique(pathDirs)))
+  if (pathDirsToPersist.has(NPM_BIN)) await attempt('启动文件', () => linkIntoShellPath(['codex', 'claude']))
 
   console.log('')
   if (manifest.entries.length) info(`原配置已备份到 ${backupDir}`)
@@ -1154,9 +1207,11 @@ function printNextSteps(tools) {
     ? viaCmd
       ? `按任意键关掉这个窗口后，按 ${bold('Win + R')}，输入 ${cyan('powershell')} 回车，打开一个新窗口`
       : `就在这个窗口里输入也可以；以后按 ${bold('Win + R')}，输入 ${cyan('powershell')} 回车，打开一个新窗口`
-    : IS_MAC
-      ? `先${bold('关掉这个窗口')}，按 ${bold('⌘ + 空格')} 输入「终端」回车，打开一个新窗口（新装的命令要在新窗口里才能用）`
-      : `先${bold('关掉这个终端')}，再打开一个新的（新装的命令要在新窗口里才能用）`
+    : linkedIntoShellPath
+      ? '就在这个窗口里输入就行'
+      : IS_MAC
+        ? `先${bold('关掉这个窗口')}，按 ${bold('⌘ + 空格')} 输入「终端」回车，打开一个新窗口（新装的命令要在新窗口里才能用）`
+        : `先${bold('关掉这个终端')}（SSH 的话断开重连），再打开一个新的；或者在这个窗口里输入 ${cyan(`source ~/.${path.basename(process.env.SHELL || '') === 'zsh' ? 'zshrc' : 'bashrc'}`)} 回车（新装的命令要这样才能用）`
   lines.push(`  ${bold('打开窗口')}：${open}。`)
   const cli = (label, name, folder) => [
     `  ${bold(`用 ${label}`)}：在窗口里依次输入下面三行，每行按回车：`,
