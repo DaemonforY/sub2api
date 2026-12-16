@@ -35,12 +35,19 @@ const NPM_REGISTRIES = unique([
   'https://mirrors.cloud.tencent.com/npm/',
   'https://repo.huaweicloud.com/repository/npm/'
 ])
-// The catalog is written to codex-models.json and Codex shows only what is in it, so a version
-// older than the installed Codex hides newer models (0.147 had no gpt-6 family, 2026-11-17).
+// The catalog we download picks the default model and reasoning effort. A version older than the
+// installed Codex hides newer models (0.147 had no gpt-6 family, 2026-11-17).
 // Floor = a recent Codex release; a newer installed Codex wins.
 const CODEX_CLIENT_VERSION_FLOOR = '0.169.0'
 let codexClientVersion = CODEX_CLIENT_VERSION_FLOOR
-const MIN_CODEX_VERSION = '0.130.0'
+// From 0.174 Codex fetches {base_url}/models itself (cached in models_cache.json), so models the
+// site adds later show up without re-running this script. It skips that when the provider's
+// `name` is "OpenAI" (it then uses its bundled list) or when model_catalog_json is set (it then
+// shows only that file). 0.173 and older never fetch, so they still get the downloaded file.
+// Tested 2026-12-15 on 0.161/0.168/0.171/0.173 (no fetch) and 0.174/0.177.4 (fetch).
+const CODEX_LIVE_CATALOG_VERSION = '0.174.0'
+const MIN_CODEX_VERSION = CODEX_LIVE_CATALOG_VERSION
+const CODEX_PROVIDER_NAME = 'HiveGPT'
 const DESKTOP_PROFILE_NAME = 'HiveGPT'
 const RC_MARK_BEGIN = '# >>> HiveGPT >>>'
 const RC_MARK_END = '# <<< HiveGPT <<<'
@@ -657,6 +664,7 @@ function ensureCli({ name, pkg, extraDirs, minVersion }) {
     ok(`已安装 ${name} ${version || ''}（${found}）`)
     const onPath = (process.env.PATH || '').split(path.delimiter).some((d) => path.resolve(d) === path.dirname(found))
     if (found.startsWith(NPM_BIN) || !onPath) pathDirsToPersist.add(path.dirname(found))
+    noteCliDir(found)
     return found
   }
   if (truthy(process.env.HIVEGPT_NO_INSTALL)) {
@@ -679,23 +687,37 @@ function ensureCli({ name, pkg, extraDirs, minVersion }) {
  * npm writes three launchers per command on Windows: name, name.cmd and name.ps1. PowerShell
  * prefers the .ps1, which Windows' default execution policy refuses to run ("running scripts is
  * disabled on this system"), so `codex` failed in PowerShell. Without the .ps1 it uses the .cmd.
- * Only our own prefix is touched; npm doesn't need these files.
+ * In our own prefix every such .ps1 goes; in a folder of the user's own (their Node install's
+ * global dir, 2026-12-16) only codex.ps1 / claude.ps1, and only next to a .cmd. npm doesn't need
+ * these files; a later `npm i -g` of that tool writes its .ps1 again.
  */
+const OUR_CLI_NAMES = ['codex', 'claude']
+const userCliDirs = new Set()
+
+/** Remembers the folder of a codex / claude found outside our prefix, for dropPowerShellShims. */
+function noteCliDir(bin) {
+  if (IS_WIN && bin && !bin.startsWith(NPM_BIN)) userCliDirs.add(path.dirname(bin))
+}
+
 function dropPowerShellShims() {
-  if (!IS_WIN || !exists(NPM_BIN)) return
-  const removed = []
-  for (const name of fs.readdirSync(NPM_BIN)) {
-    if (!name.toLowerCase().endsWith('.ps1')) continue
-    const base = name.slice(0, -4)
-    if (!isFile(path.join(NPM_BIN, `${base}.cmd`))) continue
+  if (!IS_WIN) return
+  const removed = new Set()
+  const drop = (dir, base) => {
+    if (!isFile(path.join(dir, `${base}.ps1`)) || !isFile(path.join(dir, `${base}.cmd`))) return
     try {
-      fs.rmSync(path.join(NPM_BIN, name), { force: true })
-      removed.push(base)
+      fs.rmSync(path.join(dir, `${base}.ps1`), { force: true })
+      removed.add(base)
     } catch {
       /* a locked file just stays; the .cmd still works when typed as name.cmd */
     }
   }
-  if (removed.length) ok(`已让 PowerShell 直接用 ${removed.join('、')}（去掉了被 Windows 执行策略拦住的 .ps1 启动文件）`)
+  if (exists(NPM_BIN)) {
+    for (const name of fs.readdirSync(NPM_BIN)) {
+      if (name.toLowerCase().endsWith('.ps1')) drop(NPM_BIN, name.slice(0, -4))
+    }
+  }
+  for (const dir of userCliDirs) for (const base of OUR_CLI_NAMES) drop(dir, base)
+  if (removed.size) ok(`已让 PowerShell 直接用 ${[...removed].join('、')}（去掉了被 Windows 执行策略拦住的 .ps1 启动文件）`)
 }
 
 function nodeBinDirToPersist() {
@@ -990,9 +1012,12 @@ function codexConfiguredKey() {
 async function setupCodex(key, modelIds) {
   step('配置 Codex 命令行 / Codex App')
   const codexBin = ensureCli({ name: 'codex', pkg: '@openai/codex', extraDirs: [NPM_BIN, '/opt/homebrew/bin', '/usr/local/bin'], minVersion: MIN_CODEX_VERSION })
-  const installed = codexBin ? commandVersion(codexBin) : null
+  // With --no-install an old codex is left in place and ensureCli returns null; it still reads the config.
+  const cliBin = codexBin || which('codex', [NPM_BIN, '/opt/homebrew/bin', '/usr/local/bin'])
+  const installed = cliBin ? commandVersion(cliBin) : null
   if (installed && compareVersions(installed, codexClientVersion) > 0) codexClientVersion = installed
-  await writeCodexConfig(key, modelIds)
+  noteCliDir(cliBin)
+  await writeCodexConfig(key, modelIds, { cliVersion: installed })
   info('如果 Codex App 或 IDE 扩展正开着，请完全退出后重新打开，再新建一个任务，配置才会生效。')
 }
 
@@ -1015,7 +1040,12 @@ async function fixCodex(key, modelIds) {
       ok('auth.json 里没有 OPENAI_API_KEY，不用改')
     }
   }
-  await writeCodexConfig(key, modelIds, { keepModel: true })
+  const codexBin = which('codex', [NPM_BIN, '/opt/homebrew/bin', '/usr/local/bin'])
+  const installed = codexBin ? commandVersion(codexBin) : null
+  if (installed && compareVersions(installed, codexClientVersion) > 0) codexClientVersion = installed
+  await writeCodexConfig(key, modelIds, { keepModel: true, cliVersion: installed })
+  noteCliDir(codexBin)
+  dropPowerShellShims()
   if (exists(path.join(HOME, '.cc-switch'))) {
     warn('检测到 CC Switch：它启动时会把自己保存的供应商配置整份写回 ~/.codex，下次开机可能又被改掉。')
     warn('根治：在「API 密钥」页点这个密钥的「导入到 CCS」，到 CC Switch 的 Codex 里选中 HiveGPT；不用 CC Switch 的话，在它的设置里关掉「开机自启」或直接卸载。')
@@ -1023,7 +1053,12 @@ async function fixCodex(key, modelIds) {
   info('完全退出 Codex App 后重新打开（命令行重新运行 codex），新建一个任务就会走 HiveGPT。')
 }
 
-async function writeCodexConfig(key, modelIds, { keepModel = false } = {}) {
+/**
+ * cliVersion: the codex CLI found on this computer, or null when there is none (the Codex App
+ * carries its own, current codex). Only a CLI older than CODEX_LIVE_CATALOG_VERSION needs the
+ * downloaded catalog; everything newer fetches the live list from the site.
+ */
+async function writeCodexConfig(key, modelIds, { keepModel = false, cliVersion = null } = {}) {
   const configPath = path.join(codexHome(), 'config.toml')
   const existing = exists(configPath) ? readText(configPath) : ''
   const catalog = await fetchCodexCatalog(key)
@@ -1036,19 +1071,24 @@ async function writeCodexConfig(key, modelIds, { keepModel = false } = {}) {
   const currentEffort = model === current ? codexTopLevelString(existing, 'model_reasoning_effort') : null
   const effort = currentEffort && supportedEfforts.includes(currentEffort) ? currentEffort : codexReasoningEffort(catalog, model)
   if (effort) topLines.push(`model_reasoning_effort = ${tomlString(effort)}`)
-  if (catalog) {
+  const liveCatalog = !cliVersion || compareVersions(cliVersion, CODEX_LIVE_CATALOG_VERSION) >= 0
+  if (liveCatalog) {
+    ok('Codex 会自己从 HiveGPT 获取最新模型列表，以后上新模型不用再运行这个命令')
+  } else if (catalog) {
     const catalogPath = path.join(codexHome(), 'codex-models.json')
     backupFile(catalogPath)
     writeJson(catalogPath, catalog)
     topLines.push(`model_catalog_json = ${tomlString(catalogPath)}`)
     ok(`已下载模型目录（${catalog.models.length} 个模型）到 ${catalogPath}`)
+    warn(`codex 命令行 ${cliVersion} 太旧，不会自己更新模型列表；以后上新模型要重新运行这个命令。升级到 ${CODEX_LIVE_CATALOG_VERSION} 以上就不用了：重新运行一键安装命令（不加 --fix、--no-install），会另装一份新版。`)
   }
   if (!/^\s*disable_response_storage\s*=/m.test(existing)) topLines.push('disable_response_storage = true')
   if (!/^\s*network_access\s*=/m.test(existing)) topLines.push('network_access = "enabled"')
   if (IS_WIN && !/^\s*windows_wsl_setup_acknowledged\s*=/m.test(existing)) topLines.push('windows_wsl_setup_acknowledged = true')
   const providerBlock = [
     '[model_providers.OpenAI]',
-    'name = "OpenAI"',
+    // Not "OpenAI": Codex treats that name as the official provider and skips fetching our list.
+    `name = ${tomlString(CODEX_PROVIDER_NAME)}`,
     `base_url = ${tomlString(`${BASE}/v1`)}`,
     'wire_api = "responses"',
     'requires_openai_auth = false',

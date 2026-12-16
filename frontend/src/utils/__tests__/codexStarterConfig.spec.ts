@@ -10,6 +10,9 @@ describe('codex starter config', () => {
     expect(toml).toContain('experimental_bearer_token = "sk-test\\"x"')
     expect(toml).toContain('model = "gpt-6.2-sol"')
     expect(toml).not.toContain('model_catalog_json')
+    // Codex (0.174+) only fetches the site's live model list when the provider isn't named "OpenAI".
+    expect(toml).toContain('name = "HiveGPT"')
+    expect(toml).not.toContain('name = "OpenAI"')
   })
 
   it('knows the desktop and where the folder is', () => {
