@@ -107,6 +107,17 @@
               </p>
             </div>
           </div>
+          <div v-if="platform === 'openai'" class="flex items-end">
+            <div>
+              <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <Toggle v-model="newPlan.quality_check" />
+                {{ t('admin.scheduledTests.qualityCheck') }}
+              </label>
+              <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                {{ t('admin.scheduledTests.qualityCheckHelp') }}
+              </p>
+            </div>
+          </div>
         </div>
         <div class="mt-3 flex justify-end gap-2">
           <button
@@ -183,6 +194,14 @@
                 class="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400"
               >
                 {{ t('admin.scheduledTests.autoRecover') }}
+              </span>
+
+              <!-- Quality Check Badge -->
+              <span
+                v-if="plan.quality_check"
+                class="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-500/20 dark:text-blue-400"
+              >
+                {{ t('admin.scheduledTests.qualityCheck') }}
               </span>
             </div>
 
@@ -317,6 +336,17 @@
                   </p>
                 </div>
               </div>
+              <div v-if="platform === 'openai'" class="flex items-end">
+                <div>
+                  <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                    <Toggle v-model="editForm.quality_check" />
+                    {{ t('admin.scheduledTests.qualityCheck') }}
+                  </label>
+                  <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                    {{ t('admin.scheduledTests.qualityCheckHelp') }}
+                  </p>
+                </div>
+              </div>
             </div>
             <div class="mt-3 flex justify-end gap-2">
               <button
@@ -376,7 +406,9 @@
                           ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
                           : result.status === 'running'
                             ? 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400'
-                            : 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
+                            : result.status === 'degraded'
+                              ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400'
+                              : 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
                       ]"
                     >
                       {{
@@ -384,13 +416,21 @@
                           ? t('admin.scheduledTests.success')
                           : result.status === 'running'
                             ? t('admin.scheduledTests.running')
-                            : t('admin.scheduledTests.failed')
+                            : result.status === 'degraded'
+                              ? t('admin.scheduledTests.degraded')
+                              : t('admin.scheduledTests.failed')
                       }}
                     </span>
 
                     <!-- Latency -->
                     <span v-if="result.latency_ms > 0" class="text-xs text-gray-500 dark:text-gray-400">
                       {{ result.latency_ms }}ms
+                    </span>
+                    <span v-if="result.quality_total != null" class="text-xs text-gray-500 dark:text-gray-400">
+                      {{ t('admin.scheduledTests.qualityScore', { correct: result.quality_correct ?? 0, total: result.quality_total }) }}
+                    </span>
+                    <span v-if="result.reasoning_tokens != null" class="text-xs text-gray-500 dark:text-gray-400">
+                      {{ t('admin.scheduledTests.reasoningTokens', { count: result.reasoning_tokens }) }}
                     </span>
                   </div>
 
@@ -483,6 +523,7 @@ const appStore = useAppStore()
 const props = defineProps<{
   show: boolean
   accountId: number | null
+  platform?: string
   modelOptions: SelectOption[]
 }>()
 
@@ -508,7 +549,8 @@ const editForm = reactive({
   cron_expression: '' as string,
   max_results: '100' as string,
   enabled: true,
-  auto_recover: false
+  auto_recover: false,
+  quality_check: false
 })
 
 const newPlan = reactive({
@@ -516,7 +558,8 @@ const newPlan = reactive({
   cron_expression: '' as string,
   max_results: '100' as string,
   enabled: true,
-  auto_recover: false
+  auto_recover: false,
+  quality_check: false
 })
 
 const resetNewPlan = () => {
@@ -525,6 +568,7 @@ const resetNewPlan = () => {
   newPlan.max_results = '100'
   newPlan.enabled = true
   newPlan.auto_recover = false
+  newPlan.quality_check = false
 }
 
 // Load plans when dialog opens
@@ -567,7 +611,8 @@ const handleCreate = async () => {
       cron_expression: newPlan.cron_expression,
       enabled: newPlan.enabled,
       max_results: maxResults,
-      auto_recover: newPlan.auto_recover
+      auto_recover: newPlan.auto_recover,
+      quality_check: newPlan.quality_check
     })
     appStore.showSuccess(t('admin.scheduledTests.createSuccess'))
     showAddForm.value = false
@@ -600,6 +645,7 @@ const startEdit = (plan: ScheduledTestPlan) => {
   editForm.max_results = String(plan.max_results)
   editForm.enabled = plan.enabled
   editForm.auto_recover = plan.auto_recover
+  editForm.quality_check = plan.quality_check
 }
 
 const cancelEdit = () => {
@@ -615,7 +661,8 @@ const handleEdit = async () => {
       cron_expression: editForm.cron_expression,
       max_results: Number(editForm.max_results) || 100,
       enabled: editForm.enabled,
-      auto_recover: editForm.auto_recover
+      auto_recover: editForm.auto_recover,
+      quality_check: editForm.quality_check
     })
     const index = plans.value.findIndex((p) => p.id === editingPlanId.value)
     if (index !== -1) {

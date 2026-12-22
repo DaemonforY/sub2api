@@ -2428,6 +2428,7 @@ export interface ScheduledTestPlan {
   enabled: boolean
   max_results: number
   auto_recover: boolean
+  quality_check: boolean
   last_run_at: string | null
   next_run_at: string | null
   created_at: string
@@ -2441,6 +2442,9 @@ export interface ScheduledTestResult {
   response_text: string
   error_message: string
   latency_ms: number
+  quality_correct: number | null
+  quality_total: number | null
+  reasoning_tokens: number | null
   started_at: string
   finished_at: string
   created_at: string
@@ -2453,6 +2457,7 @@ export interface CreateScheduledTestPlanRequest {
   enabled?: boolean
   max_results?: number
   auto_recover?: boolean
+  quality_check?: boolean
 }
 
 export interface UpdateScheduledTestPlanRequest {
@@ -2461,6 +2466,7 @@ export interface UpdateScheduledTestPlanRequest {
   enabled?: boolean
   max_results?: number
   auto_recover?: boolean
+  quality_check?: boolean
 }
 
 // Payment types

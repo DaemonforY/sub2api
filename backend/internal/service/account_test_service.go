@@ -738,6 +738,15 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		upstreamTestModelID = normalizeOpenAIModelForUpstream(credentialAccount, testModelID)
 	}
 	payload := createOpenAITestPayload(upstreamTestModelID, isOAuth)
+	if text := strings.TrimSpace(prompt); text != "" {
+		payload["input"] = []map[string]any{{
+			"role":    "user",
+			"content": []map[string]any{{"type": "input_text", "text": text}},
+		}}
+	}
+	if effort := c.GetString(accountTestReasoningEffortContextKey); effort != "" {
+		payload["reasoning"] = map[string]any{"effort": effort}
+	}
 	payloadBytes, _ := json.Marshal(payload)
 
 	// Send test_start event once. A task-invalid Agent Identity response may
@@ -2837,6 +2846,9 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 				s.sendEvent(c, TestEvent{Type: "content", Text: delta})
 			}
 		case "response.completed", "response.done":
+			if tokens := gjson.Get(jsonStr, "response.usage.output_tokens_details.reasoning_tokens"); tokens.Exists() {
+				c.Set(accountTestReasoningTokensContextKey, int(tokens.Int()))
+			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		case "response.failed":
@@ -3127,13 +3139,16 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 
 	testErr := s.TestAccountConnection(ginCtx, accountID, modelID, "", AccountTestModeDefault)
 
+	return accountTestResultFromSSE(w.Body.String(), testErr, startedAt), nil
+}
+
+func accountTestResultFromSSE(body string, testErr error, startedAt time.Time) *ScheduledTestResult {
 	finishedAt := time.Now()
-	body := w.Body.String()
 	responseText, errMsg := parseTestSSEOutput(body)
 
-	status := "success"
+	status := scheduledTestStatusSuccess
 	if testErr != nil || errMsg != "" {
-		status = "failed"
+		status = scheduledTestStatusFailed
 		if errMsg == "" && testErr != nil {
 			errMsg = testErr.Error()
 		}
@@ -3146,7 +3161,7 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 		LatencyMs:    finishedAt.Sub(startedAt).Milliseconds(),
 		StartedAt:    startedAt,
 		FinishedAt:   finishedAt,
-	}, nil
+	}
 }
 
 // parseTestSSEOutput extracts response text and error message from captured SSE output.

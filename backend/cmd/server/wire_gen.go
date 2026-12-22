@@ -421,7 +421,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	assistantService := service.ProvideAssistantService(learnService, settingRepository, assistantQuotaCache, userRepository, usageService, opsService, settingService, subscriptionService, agentRunRepository)
 	assistantHandler := handler.NewAssistantHandler(assistantService)
 	opsAgentRepository := repository.NewOpsAgentRepository(db)
-	opsAlertEvaluatorService := service.ProvideOpsAlertEvaluatorService(opsService, opsRepository, emailService, redisClient, configConfig, proxyRepository)
+	opsAlertEvaluatorService := service.ProvideOpsAlertEvaluatorService(opsService, opsRepository, emailService, redisClient, configConfig, proxyRepository, scheduledTestPlanRepository)
 	opsAgentService := service.ProvideOpsAgentService(learnService, settingRepository, secretEncryptor, opsAgentRepository, agentRunRepository, opsService, emailService, opsAlertEvaluatorService)
 	opsAgentHandler := handler.NewOpsAgentHandler(opsAgentService)
 	geoMonitorRepository := repository.NewGeoMonitorRepository(db)

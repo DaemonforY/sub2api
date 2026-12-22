@@ -513,7 +513,8 @@ export default {
           accountErrorCount: 'Error Accounts (excluding temporarily unschedulable)',
           accountErrorRatio: 'Error Account Ratio (%)',
           accountTempUnscheduledCount: 'Temporarily Unschedulable Accounts',
-          overloadAccountCount: 'Overloaded Accounts'
+          overloadAccountCount: 'Overloaded Accounts',
+          qualityDegradedAccountCount: 'Quality-Degraded Accounts'
         },
         metricDescriptions: {
           ttftP50: 'Median time to the first token in the window — what users feel as lag (normally 2–5 s).',
@@ -535,7 +536,8 @@ export default {
           accountErrorCount: 'Number of error accounts within the window (excluding temporarily unschedulable).',
           accountErrorRatio: 'Error account ratio within the window (0-100).',
           accountTempUnscheduledCount: 'Number of accounts currently temporarily unschedulable (e.g. proxy/credential failure auto-eviction).',
-          overloadAccountCount: 'Number of overloaded accounts within the window.'
+          overloadAccountCount: 'Number of overloaded accounts within the window.',
+          qualityDegradedAccountCount: 'Accounts whose last two quality checks were both degraded. Enable the quality check in the account\'s scheduled tests first. Counted site-wide; platform and group filters do not apply.'
         },
         hints: {
           recommended: 'Recommended: operator {operator}, threshold {threshold}{unit}',

@@ -36,6 +36,8 @@ type OpsAlertEvaluatorService struct {
 	opsRepo      OpsRepository
 	emailService *EmailService
 	proxyRepo    ProxyRepository
+	// testPlanRepo (optional) backs quality_degraded_account_count.
+	testPlanRepo ScheduledTestPlanRepository
 
 	redisClient *redis.Client
 	cfg         *config.Config
@@ -588,6 +590,15 @@ func (s *OpsAlertEvaluatorService) computeRuleMetric(
 		return float64(countAccountsByCondition(availability.Accounts, func(acc *AccountAvailability) bool {
 			return acc.IsOverloaded
 		})), true
+	case "quality_degraded_account_count":
+		if s == nil || s.testPlanRepo == nil {
+			return 0, false
+		}
+		n, err := s.testPlanRepo.CountQualityDegradedAccounts(ctx)
+		if err != nil {
+			return 0, false
+		}
+		return float64(n), true
 	case "proxy_expired_count":
 		if s == nil || s.proxyRepo == nil {
 			return 0, false

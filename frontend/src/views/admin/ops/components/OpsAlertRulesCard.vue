@@ -276,6 +276,14 @@ const metricDefinitions = computed(() => {
       description: t('admin.ops.alertRules.metricDescriptions.overloadAccountCount'),
       recommendedOperator: '>',
       recommendedThreshold: 0
+    },
+    {
+      type: 'quality_degraded_account_count',
+      group: 'account',
+      label: t('admin.ops.alertRules.metrics.qualityDegradedAccountCount'),
+      description: t('admin.ops.alertRules.metricDescriptions.qualityDegradedAccountCount'),
+      recommendedOperator: '>',
+      recommendedThreshold: 0
     }
   ] satisfies MetricDefinition[]
 })
