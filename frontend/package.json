@@ -25,7 +25,7 @@
     "@tiptap/starter-kit": "^3.32.0",
     "@tiptap/vue-3": "^3.32.0",
     "@vueuse/core": "^10.7.0",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "chart.js": "^4.4.1",
     "diff": "^9.0.0",
     "dompurify": "^3.5.2",
@@ -77,6 +77,7 @@
       "source-map-js@<1.2.2": ">=1.2.2",
       "follow-redirects@<1.16.2": ">=1.16.2",
       "decode-uri-component@<0.5.1": ">=0.5.1",
+      "es-toolkit@<1.53.1": "^1.53.1",
       "hast-util-from-html>parse5": "^8.1.1",
       "hast-util-raw>parse5": "^8.1.1"
     }
