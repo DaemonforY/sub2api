@@ -17,7 +17,7 @@ import (
 // Balance-paid orders go through the regular subscription fulfillment (assignment,
 // idempotency, notification) but never touch a payment gateway:
 //   - the balance is deducted atomically in the same transaction that records the order,
-//     and only if it covers the full price (no overdraft);
+//     and only if it covers the price to the cent (no overdraft);
 //   - they earn no affiliate rebate — the balance was already rebated when it was recharged;
 //   - they are excluded from revenue statistics, for the same reason;
 //   - they have no provider instance, so the gateway refund flow rejects them.
@@ -112,6 +112,37 @@ func (s *PaymentService) PurchaseSubscriptionWithBalance(ctx context.Context, us
 	return result, nil
 }
 
+// balancePayTolerance is the shortfall forgiven when paying with balance. Usage is billed to
+// 8 decimals but pages show 2, so a balance of 53.9972 reads as 54.00 and must buy a 54.00 plan.
+const balancePayTolerance = 0.005
+
+// deductBalanceForPurchase takes cost from the user's balance inside tx. A balance short by less
+// than balancePayTolerance is used up to zero instead of being refused; it never goes negative.
+func deductBalanceForPurchase(ctx context.Context, tx *dbent.Tx, userID int64, cost float64) error {
+	// Conditional updates: never overdraw, and serialize concurrent purchases on the row lock.
+	n, err := tx.User.Update().
+		Where(dbuser.IDEQ(userID), dbuser.BalanceGTE(cost)).
+		AddBalance(-cost).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("deduct balance: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+	n, err = tx.User.Update().
+		Where(dbuser.IDEQ(userID), dbuser.BalanceGT(0), dbuser.BalanceGT(cost-balancePayTolerance), dbuser.BalanceLT(cost)).
+		SetBalance(0).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("deduct balance: %w", err)
+	}
+	if n == 0 {
+		return ErrBalancePayInsufficient
+	}
+	return nil
+}
+
 // createBalancePaidOrder deducts the balance and records a PAID order in one transaction.
 func (s *PaymentService) createBalancePaidOrder(ctx context.Context, user *User, plan *dbent.SubscriptionPlan, price, cost float64, clientIP, srcHost string) (*dbent.PaymentOrder, float64, error) {
 	tx, err := s.entClient.Tx(ctx)
@@ -120,16 +151,8 @@ func (s *PaymentService) createBalancePaidOrder(ctx context.Context, user *User,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Conditional update: never overdraws, and serializes concurrent purchases on the row lock.
-	n, err := tx.User.Update().
-		Where(dbuser.IDEQ(user.ID), dbuser.BalanceGTE(cost)).
-		AddBalance(-cost).
-		Save(ctx)
-	if err != nil {
-		return nil, 0, fmt.Errorf("deduct balance: %w", err)
-	}
-	if n == 0 {
-		return nil, 0, ErrBalancePayInsufficient
+	if err := deductBalanceForPurchase(ctx, tx, user.ID, cost); err != nil {
+		return nil, 0, err
 	}
 	after, err := tx.User.Query().Where(dbuser.IDEQ(user.ID)).Only(ctx)
 	if err != nil {

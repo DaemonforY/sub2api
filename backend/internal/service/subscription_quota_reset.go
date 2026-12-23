@@ -715,15 +715,8 @@ func (s *PaymentService) createQuotaResetBalanceOrder(ctx context.Context, user 
 		return nil, 0, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	n, err := tx.User.Update().
-		Where(dbuser.IDEQ(user.ID), dbuser.BalanceGTE(cost)).
-		AddBalance(-cost).
-		Save(ctx)
-	if err != nil {
-		return nil, 0, fmt.Errorf("deduct balance: %w", err)
-	}
-	if n == 0 {
-		return nil, 0, ErrBalancePayInsufficient
+	if err := deductBalanceForPurchase(ctx, tx, user.ID, cost); err != nil {
+		return nil, 0, err
 	}
 	after, err := tx.User.Query().Where(dbuser.IDEQ(user.ID)).Only(ctx)
 	if err != nil {

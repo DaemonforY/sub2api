@@ -781,6 +781,16 @@ describe('PaymentView pay subscription with balance', () => {
     expect(translate).toHaveBeenCalledWith('payment.balancePay.insufficient', { gap: '28.00' })
   })
 
+  it('accepts a balance that only falls short below a cent', async () => {
+    authUser.balance = 53.99717907
+    const wrapper = await mountSubscriptionConfirm({
+      checkout: { balance_subscription_enabled: true },
+      plan: { balance_price: 54 },
+    })
+    expect(wrapper.get('[data-testid="balance-pay-button"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="balance-pay-card"]').text()).not.toContain('-0.00')
+  })
+
   it('buys the plan with balance after confirmation and refreshes user state', async () => {
     authUser.balance = 200
     purchaseSubscriptionWithBalance.mockResolvedValue({ data: { order_id: 9, fulfillment_ok: true, balance_cost: 128, balance_after: 72 } })

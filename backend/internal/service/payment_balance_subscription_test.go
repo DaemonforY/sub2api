@@ -102,6 +102,25 @@ func TestPurchaseSubscriptionWithBalance_InsufficientBalanceChangesNothing(t *te
 	require.Zero(t, count)
 }
 
+// Usage is billed to 8 decimals: 53.99717907 is shown as 54.00 and has to buy a 54.00 plan.
+func TestPurchaseSubscriptionWithBalance_ShownBalanceCoversPrice(t *testing.T) {
+	f := newBalanceSubscriptionFixture(t, 53.99717907, 54)
+
+	res, err := f.svc.PurchaseSubscriptionWithBalance(f.ctx, f.userID, f.planID, "", "")
+	require.NoError(t, err)
+	require.True(t, res.FulfillmentOK)
+	require.Zero(t, res.BalanceAfter)
+	require.Zero(t, f.balance(t))
+}
+
+func TestPurchaseSubscriptionWithBalance_OneCentShortIsRefused(t *testing.T) {
+	f := newBalanceSubscriptionFixture(t, 53.99, 54)
+
+	_, err := f.svc.PurchaseSubscriptionWithBalance(f.ctx, f.userID, f.planID, "", "")
+	require.ErrorIs(t, err, ErrBalancePayInsufficient)
+	require.InDelta(t, 53.99, f.balance(t), 1e-9)
+}
+
 func TestPurchaseSubscriptionWithBalance_SecondPurchaseCannotOverdraw(t *testing.T) {
 	f := newBalanceSubscriptionFixture(t, 150, 120)
 

@@ -421,7 +421,7 @@
                   </div>
                   <div v-if="balanceGap <= 0" class="flex justify-between border-t border-gray-200 pt-2 dark:border-dark-600">
                     <span class="text-gray-500 dark:text-gray-400">{{ t('payment.balancePay.after') }}</span>
-                    <span class="text-gray-900 dark:text-white">{{ (currentBalance - balanceCost).toFixed(2) }}</span>
+                    <span class="text-gray-900 dark:text-white">{{ Math.max(0, currentBalance - balanceCost).toFixed(2) }}</span>
                   </div>
                 </div>
                 <p v-if="balanceGap > 0" class="mt-3 text-xs text-amber-600 dark:text-amber-400">
@@ -1222,7 +1222,8 @@ const canSubmitQuotaReset = computed(() =>
 
 const quotaResetBalanceEnough = computed(() => {
   const q = quotaResetQuote.value
-  return !!q && q.balance_price > 0 && quotaResetBalance.value >= q.balance_price
+  // Same rule as the server: a shortfall under half a cent (invisible at 2 decimals) still pays.
+  return !!q && q.balance_price > 0 && quotaResetBalance.value > 0 && q.balance_price - quotaResetBalance.value < 0.005
 })
 
 const quotaResetReasonText = computed(() => {
