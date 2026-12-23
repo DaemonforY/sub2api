@@ -34,3 +34,10 @@ func TestDefaultModelsListsClaude55Family(t *testing.T) {
 	require.Contains(t, ids, "claude-opus-5-5")
 	require.Contains(t, ids, "claude-sonnet-5-5")
 }
+
+func TestDefaultModelsListsClaudeOpus56(t *testing.T) {
+	t.Parallel()
+
+	require.Contains(t, DefaultModelIDs(), "claude-opus-5-6")
+	require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, EffortLevelsForModel("claude-opus-5-6"))
+}
