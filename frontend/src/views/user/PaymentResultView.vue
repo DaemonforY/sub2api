@@ -93,6 +93,7 @@
         </div>
         <p v-else-if="goodsWaiting" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-100" data-testid="result-goods-waiting">{{ t('goods.result.waiting') }}</p>
         <p v-else-if="isGoodsOrder && isSuccess" class="text-center text-sm text-gray-500 dark:text-gray-400">{{ t('goods.result.delivering') }}</p>
+        <AfterPurchaseKeyCard v-if="keyAdviceOrder" :order-type="keyAdviceOrder.order_type" :plan-id="keyAdviceOrder.plan_id" />
         <InviteAfterPurchaseCard v-if="showInvite" />
         <!-- Actions -->
         <div v-if="isGoodsOrder" class="flex gap-3">
@@ -135,6 +136,7 @@ import { useI18n } from 'vue-i18n'
 import { canvasUrl } from '@/constants/crossSites'
 import { useRoute, useRouter } from 'vue-router'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
+import AfterPurchaseKeyCard from '@/components/payment/AfterPurchaseKeyCard.vue'
 import InviteAfterPurchaseCard from '@/components/payment/InviteAfterPurchaseCard.vue'
 import GoodsKeyCard from '@/components/goods/GoodsKeyCard.vue'
 import { getOrderDelivery, type GoodsDelivery } from '@/api/goods'
@@ -213,6 +215,13 @@ const showInvite = computed(
 )
 const isSuccess = computed(() => {
   return isSuccessStatus(order.value?.status)
+})
+
+// Top-ups and subscriptions say whether the keys in use keep working.
+const keyAdviceOrder = computed(() => {
+  const o = order.value
+  if (!isSuccess.value || !authStore.isAuthenticated || !hasOrderId(o)) return null
+  return o.order_type === 'balance' || o.order_type === 'subscription' ? o : null
 })
 
 const isPending = computed(() => {

@@ -177,9 +177,9 @@ export default {
       openai: {
         description: 'Add the following configuration files to your Codex CLI config directory.',
         authModeTitle: 'Codex authentication mode',
-        authModeDescription: 'Compatibility mode keeps the existing setup for older Codex clients. API Key Mode authorizes the client-side image executor.',
+        authModeDescription: 'API Key Mode is recommended: a single config.toml, the same file the setup guide downloads. Compatibility mode adds an auth.json for older Codex clients.',
         authModeLegacy: 'Compatibility mode',
-        authModeApiKey: 'API Key Mode',
+        authModeApiKey: 'API Key Mode (recommended)',
         authModeApiKeyRestartNotice: 'After saving this configuration, completely quit and restart Codex Desktop or CLI, then create a new task so the client can rebuild its tool registry.',
         configTomlHint: 'Make sure the following content is at the beginning of the config.toml file',
         note: 'Make sure the config directory exists. macOS/Linux users can run mkdir -p ~/.codex to create it.',
@@ -241,6 +241,10 @@ export default {
         description: 'Configure Codex with the complete model catalog for the current routed group.',
         configTomlHint: 'Download the model catalog below first, then copy config.toml, save both files under the Codex config directory, and restart Codex.',
         note: 'Export SUB2API_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
+      },
+      inUse: {
+        title: 'This key is already working',
+        description: 'No new setup is needed after topping up or buying a subscription for the same platform; keep your current config file. Use the steps below only for a new computer, another tool or a broken config.',
       },
       codexModelCatalog: {
         title: 'Codex model catalog',
@@ -1111,6 +1115,16 @@ export default {
 
   getStarted: {
     title: 'Get started in three steps',
+    again: {
+      barText: 'New computer, or a config that stopped working? Download a fresh one. Topping up or subscribing needs no new setup.',
+      barAction: 'Set up again',
+      title: 'Set up again',
+      subtitle: 'Install with one click, or download the config file and replace the old one.',
+      usingKey: 'Uses your key "{name}". No new key is created; your balance and subscriptions are not affected.',
+      failed: 'No usable key was found.',
+      toKeys: 'Check your API keys',
+      close: 'Close',
+    },
     subtitle: 'Paste one line into PowerShell (Windows) or Terminal (Mac) and use HiveGPT in Claude Code, Codex and their desktop apps — about 3 minutes.',
     doneTitle: "You're connected",
     doneSubtitle: 'We received your first request. Usage and costs are under Usage.',

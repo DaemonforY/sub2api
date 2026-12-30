@@ -42,14 +42,16 @@ description: 在 HiveGPT 创建 OpenAI 类分组的 Key，用「使用密钥」�
 
 | 认证方式 | 生成的文件 | Key 存在哪 | 适合 |
 |---|---|---|---|
-| 兼容模式（默认） | `config.toml` + `auth.json` | `auth.json` 的 `OPENAI_API_KEY` 字段 | 大多数人，和旧版 Codex 配置兼容 |
-| API Key 模式 | 只有 `config.toml` | `config.toml` 里的 `experimental_bearer_token` | 需要在 Codex 里使用图片生成等依赖客户端图片执行器的功能；想和 ChatGPT 登录共存 |
+| API Key 模式（默认，推荐） | 只有 `config.toml` | `config.toml` 里的 `experimental_bearer_token` | 大多数人；和控制台「三步开始使用」下载的是同一份配置，图片生成可用，也不影响 ChatGPT 登录 |
+| 兼容模式 | `config.toml` + `auth.json` | `auth.json` 的 `OPENAI_API_KEY` 字段 | 旧版 Codex |
 
 ::: warning API Key 模式需要彻底重启
 选 API Key 模式并保存配置后，要**完全退出** Codex 桌面端或 CLI 再重新打开，然后新建一个任务（会话），客户端才会重新注册工具。只是开个新会话不够。
 :::
 
-## 第三步：获取模型目录
+## 第三步：获取模型目录（可选）
+
+不下载也能启动 Codex，想跳过就直接看第四步。
 
 弹窗里有一块「Codex 模型目录」。点「获取目录」，它会用当前 Key 拉取你这个分组下可用的模型列表，显示「已获取 N 个模型」后点「下载目录」，得到一个 `codex-models.json`。
 
@@ -61,10 +63,10 @@ description: 在 HiveGPT 创建 OpenAI 类分组的 Key，用「使用密钥」�
 这个文件告诉 Codex 每个模型的名字、上下文窗口、支持哪些推理强度等信息，`/model` 里的列表就来自它。文件里只有模型元数据，没有 Key。
 
 ::: tip 先获取目录，再复制配置
-获取目录后，弹窗生成的 `config.toml` 会根据目录里 `gpt-6.1-sol` 的默认档位自动补上一行 `model_reasoning_effort`。所以顺序是：先获取目录，再复制下一步的配置。
+获取目录后，弹窗生成的 `config.toml` 会根据目录里默认模型的档位自动补上 `model_reasoning_effort`；点了「下载目录」后，还会加上引用目录文件的 `model_catalog_json`。所以顺序是：先获取并下载目录，再复制下一步的配置。没有下载文件就不要手动加 `model_catalog_json`，指向的文件不存在时 Codex 会打不开。
 :::
 
-## 第四步：写入 config.toml 和 auth.json
+## 第四步：写入 config.toml
 
 先确保配置目录存在：
 
@@ -74,29 +76,31 @@ mkdir -p ~/.codex
 
 Windows 按 `Win + R`，输入 `%USERPROFILE%\.codex` 回车；提示找不到就先手动建这个文件夹。
 
-然后按弹窗内容创建或修改文件。兼容模式下生成的 `config.toml` 大致如下（**仅作示意，以弹窗里的内容为准**，地址和模型都由弹窗填好）：
+然后按弹窗内容创建或修改文件。生成的 `config.toml` 大致如下（**仅作示意，以弹窗里的内容为准**，地址和模型都由弹窗填好）：
 
 ```toml
 model_provider = "OpenAI"
 model = "gpt-6.1-sol"
 review_model = "gpt-6.1-sol"
 model_reasoning_effort = "medium"   # 获取目录后才会出现，档位以弹窗为准
+model_catalog_json = "codex-models.json"   # 下载目录后才会出现
 disable_response_storage = true
-model_catalog_json = "~/.codex/codex-models.json"
 network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 
 [model_providers.OpenAI]
-name = "OpenAI"
-base_url = "https://hivegpt.cn/v1"
+name = "HiveGPT"
+base_url = "https://hivegpt.cn"
 wire_api = "responses"
-requires_openai_auth = true
+requires_openai_auth = false
+experimental_bearer_token = "你的 HiveGPT Key"
+http_headers = { "x-openai-actor-authorization" = "local-image-extension" }
 
 [features]
 goals = true
 ```
 
-`auth.json` 只有一项：
+选了兼容模式的话，Key 不写在 `config.toml` 里，而是放在 `auth.json`，它只有一项：
 
 ```json
 {
@@ -111,7 +115,8 @@ goals = true
 | `model_provider = "OpenAI"` | 使用下面 `[model_providers.OpenAI]` 这一段定义的提供方。注意大写的 `OpenAI` 是自定义名字，和 Codex 内置的小写 `openai` 不是一回事 |
 | `base_url` | HiveGPT 的接口地址 |
 | `wire_api = "responses"` | 使用 Responses API。新版 Codex 只支持这一种 |
-| `requires_openai_auth = true` | 从 `auth.json` 读取 Key（兼容模式） |
+| `experimental_bearer_token` | 你的 Key（API Key 模式） |
+| `requires_openai_auth` | `false`：不需要 ChatGPT 登录；兼容模式下是 `true`，从 `auth.json` 读取 Key |
 | `model_catalog_json` | 指向上一步下载的模型目录 |
 | `review_model` | `/review` 代码审查使用的模型 |
 
@@ -189,7 +194,9 @@ codex                                        # 走 ChatGPT 登录
 
 | 现象 | 常见原因 | 处理 |
 |---|---|---|
-| 401 Unauthorized | Key 复制不完整、多了空格，或 Key 已被删除 | 重新从弹窗复制；确认 `auth.json` 是合法 JSON |
+| 401 Unauthorized | Key 复制不完整、多了空格，或 Key 已被删除 | 重新从弹窗复制；兼容模式下确认 `auth.json` 是合法 JSON |
+| 「无法加载 ChatGPT 配置」「系统找不到指定的路径 (os error 3)」 | `config.toml` 里的 `model_catalog_json` 指向的文件不存在，或写成了 Codex 不认识的 `%userprofile%` 路径 | 删掉 `model_catalog_json` 这一行，保存后重新打开 Codex |
+| 充值或买订阅后不知道要不要改配置 | 不用改 | 原来的 Key 和配置继续用；配置坏了就到控制台点「重新配置」下载一份新的 |
 | 403 Forbidden | Key 被禁用、设置了 IP 白名单而当前 IP 不在其中 | 到「API 密钥」页检查 Key 状态和限制 |
 | 模型不可用 / model not found | Key 的分组不是 OpenAI 类；`model` 写了分组里没有的模型 | 换 OpenAI 类分组的 Key；用 `/model` 从目录里选 |
 | 提示余额或额度不足 | 账户余额用完 | 在 HiveGPT 充值后重试 |
@@ -208,7 +215,7 @@ codex                                        # 走 ChatGPT 登录
 ## 小结
 
 - 在 HiveGPT 用 OpenAI 类分组（如「GPT-按量」）创建 Key，点「使用密钥」选「Codex CLI」。
-- 先获取并下载 `codex-models.json`，再复制 `config.toml`（和兼容模式下的 `auth.json`）到 `~/.codex`。
+- 把弹窗里的 `config.toml` 放到 `~/.codex`；想要完整模型列表，就先下载 `codex-models.json` 再复制配置。
 - 顶层配置放在 config.toml 开头；`wire_api` 只能是 `responses`。
 - 同一份配置在 CLI、IDE 扩展、桌面端通用；要和 ChatGPT 登录并存，用 `hivegpt.config.toml` 配置档加 `codex -p hivegpt`。
 

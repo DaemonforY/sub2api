@@ -2,11 +2,11 @@
   <section v-if="visible" class="card overflow-hidden" data-testid="dashboard-get-started">
     <div class="flex flex-wrap items-start justify-between gap-2 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
       <div>
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ allDone ? t('getStarted.doneTitle') : t('getStarted.title') }}</h2>
-        <p class="text-sm text-gray-500 dark:text-dark-400">{{ allDone ? t('getStarted.doneSubtitle') : t('getStarted.subtitle') }}</p>
+        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ reopened ? t('getStarted.again.title') : allDone ? t('getStarted.doneTitle') : t('getStarted.title') }}</h2>
+        <p class="text-sm text-gray-500 dark:text-dark-400">{{ reopened ? t('getStarted.again.subtitle') : allDone ? t('getStarted.doneSubtitle') : t('getStarted.subtitle') }}</p>
       </div>
       <button type="button" class="text-sm text-gray-400 hover:text-gray-600 dark:hover:text-dark-200" data-testid="get-started-dismiss" @click="dismiss">
-        {{ allDone ? t('getStarted.finish') : t('getStarted.later') }}
+        {{ reopened ? t('getStarted.again.close') : allDone ? t('getStarted.finish') : t('getStarted.later') }}
       </button>
     </div>
 
@@ -33,7 +33,15 @@
       </span>
     </div>
 
-    <ol class="grid gap-3 p-4 md:grid-cols-3">
+    <p v-if="reopened && starterFailed" class="px-6 py-4 text-sm text-gray-600 dark:text-dark-300" data-testid="get-started-again-failed">
+      {{ t('getStarted.again.failed') }}
+      <router-link to="/keys" class="text-primary-600 hover:underline">{{ t('getStarted.again.toKeys') }}</router-link>
+    </p>
+    <p v-else-if="reopened && starterKey" class="px-6 pb-3 pt-4 text-sm text-gray-600 dark:text-dark-300" data-testid="get-started-again-key">
+      {{ t('getStarted.again.usingKey', { name: starterKey.name }) }}
+    </p>
+
+    <ol v-if="!reopened" class="grid gap-3 p-4 md:grid-cols-3">
       <li v-for="(s, i) in steps" :key="s.key" class="flex gap-3 rounded-xl p-4" :class="s.done ? 'bg-emerald-50 dark:bg-emerald-900/15' : s.current ? 'bg-primary-50 ring-1 ring-primary-200 dark:bg-primary-900/20 dark:ring-primary-800' : 'bg-gray-50 dark:bg-dark-800/50'" :data-testid="`get-started-step-${s.key}`" :data-done="s.done">
         <span class="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-sm font-semibold" :class="s.done ? 'bg-emerald-500 text-white' : 'bg-white text-gray-600 ring-1 ring-gray-200 dark:bg-dark-700 dark:text-dark-200 dark:ring-dark-600'">
           <Icon v-if="s.done" name="check" size="sm" />
@@ -67,7 +75,7 @@
 
     <!-- Set up Codex without a terminal: download config.toml, drop it into the .codex folder. -->
     <details
-      v-if="configOpen && starterKey"
+      v-if="configOpen && starterKey && codexSupported"
       :open="!oneClickSupported"
       class="mx-4 mb-4 rounded-xl border border-primary-200 bg-white p-4 dark:border-primary-900/40 dark:bg-dark-800"
       data-testid="get-started-config"
@@ -145,6 +153,12 @@
       <a href="/learn/scenes/?utm_source=dashboard&utm_medium=get-started" target="_blank" rel="noopener" class="text-primary-600 hover:underline" data-testid="get-started-scenes">{{ t('getStarted.scenes') }} ↗</a>
     </div>
   </section>
+
+  <!-- Always a way back to the setup steps: a new computer, or a config edited until it broke. -->
+  <div v-else-if="hasKey" class="card flex flex-wrap items-center justify-between gap-3 px-6 py-3" data-testid="get-started-reopen-bar">
+    <p class="text-sm text-gray-600 dark:text-dark-300">{{ t('getStarted.again.barText') }}</p>
+    <button type="button" class="btn btn-sm btn-secondary shrink-0" data-testid="get-started-reopen" @click="reopen">{{ t('getStarted.again.barAction') }}</button>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -169,6 +183,8 @@ const props = defineProps<{
   balance: number
   apiKeys: number
   requests: number
+  /** Open the setup steps right away (/dashboard?setup=1). */
+  setup?: boolean
 }>()
 
 const { t } = useI18n()
@@ -208,7 +224,9 @@ const folderCopied = ref(false)
 const hasKey = computed(() => keys.value > 0)
 const hasCall = computed(() => requests.value > 0)
 const allDone = computed(() => hasKey.value && hasCall.value)
-const visible = computed(() => !dismissed.value && startedEmpty)
+// Opened again from the bar or a link, after the card is gone.
+const reopened = ref(false)
+const visible = computed(() => reopened.value || (!dismissed.value && startedEmpty))
 const needsCredit = computed(() => props.balance <= 0 && !subscriptions.hasActiveSubscriptions)
 
 type Step = { key: 'key' | 'config' | 'call'; done: boolean; current: boolean }
@@ -239,6 +257,30 @@ async function ensureStarterKey(): Promise<void> {
   }
 }
 
+// The key to set up again: a Codex-capable one, preferably the one in use.
+async function pickSetupKey(): Promise<ApiKey | null> {
+  const res = await keysAPI.list(1, 100, { status: 'active' })
+  const usable = (res.items || []).filter((k) => k.group_id)
+  const codex = usable.filter((k) => isCodexPlatform(k.group?.platform))
+  const pool = codex.length ? codex : usable
+  return [...pool].sort((a, b) => (b.last_used_at || '').localeCompare(a.last_used_at || ''))[0] || null
+}
+
+async function reopen(): Promise<void> {
+  reopened.value = true
+  starterFailed.value = false
+  track('guide_reopen')
+  try {
+    starterKey.value = await pickSetupKey()
+  } catch {
+    starterKey.value = null
+  }
+  // Nothing to reuse: make the starter key, as the first visit would have.
+  if (!starterKey.value && !hasKey.value) await ensureStarterKey()
+  starterFailed.value = !starterKey.value
+  configOpen.value = !!starterKey.value
+}
+
 function openConfig(): void {
   configOpen.value = true
   if (!starterKey.value) void ensureStarterKey()
@@ -251,6 +293,12 @@ const oneClickSupported = computed(() => {
   const platform = starterKey.value?.group?.platform
   return !platform || supportsOneClickInstall(platform)
 })
+
+function isCodexPlatform(platform?: string): boolean {
+  return !platform || platform === 'openai' || platform === 'composite'
+}
+// The ready-made config.toml asks for a GPT model, so it only suits these keys.
+const codexSupported = computed(() => isCodexPlatform(starterKey.value?.group?.platform))
 
 function onOneClickUsed(): void {
   markGuideStep('copied', props.userId)
@@ -277,7 +325,7 @@ async function copyFolder(): Promise<void> {
 }
 
 // Waiting for the first call: check every 10 s for up to 15 minutes while the tab is visible.
-const waiting = computed(() => visible.value && hasKey.value && !hasCall.value)
+const waiting = computed(() => visible.value && !reopened.value && hasKey.value && !hasCall.value)
 let timer: ReturnType<typeof setInterval> | null = null
 let pollStarted = 0
 
@@ -315,6 +363,10 @@ function onStorage(e: StorageEvent): void {
 }
 
 function dismiss(): void {
+  if (reopened.value) {
+    reopened.value = false
+    return
+  }
   markGuideStep('dismissed', props.userId)
   dismissed.value = true
   track('guide_dismiss', { done: allDone.value })
@@ -322,7 +374,9 @@ function dismiss(): void {
 
 onMounted(() => {
   window.addEventListener('storage', onStorage)
-  if (visible.value) {
+  if (props.setup && !visible.value) {
+    void reopen()
+  } else if (visible.value) {
     track('guide_view', { step: steps.value.find((s) => !s.done)?.key || 'done' })
     void subscriptions.fetchActiveSubscriptions().catch(() => undefined)
     // No key yet: make one now, so step 1 is already done and the Codex setup opens right away.
@@ -330,6 +384,8 @@ onMounted(() => {
       void ensureStarterKey().then(() => {
         if (starterKey.value) configOpen.value = true
       })
+    } else if (props.setup) {
+      openConfig()
     }
   }
 })

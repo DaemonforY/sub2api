@@ -28,6 +28,15 @@
           {{ platformDescription }}
         </p>
 
+        <!-- A key in use needs no new setup after paying: people re-did it and broke what worked. -->
+        <div v-if="lastUsedAt" class="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-900/50 dark:bg-emerald-900/15" data-testid="use-key-in-use">
+          <Icon name="checkCircle" size="md" class="mt-0.5 flex-shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <div class="text-sm">
+            <p class="font-medium text-gray-900 dark:text-white">{{ t('keys.useKeyModal.inUse.title') }}</p>
+            <p class="mt-0.5 text-gray-600 dark:text-gray-300">{{ t('keys.useKeyModal.inUse.description') }}</p>
+          </div>
+        </div>
+
         <!-- Infinite canvas quick entry (cross-site, subdomain) -->
         <a
           :href="canvasEntryUrl"
@@ -124,21 +133,6 @@
             <button
               type="button"
               role="radio"
-              data-testid="codex-auth-mode-legacy"
-              :aria-checked="codexAuthMode === 'legacy'"
-              :class="[
-                'rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                codexAuthMode === 'legacy'
-                  ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
-              ]"
-              @click="codexAuthMode = 'legacy'"
-            >
-              {{ t('keys.useKeyModal.openai.authModeLegacy') }}
-            </button>
-            <button
-              type="button"
-              role="radio"
               data-testid="codex-auth-mode-api-key"
               :aria-checked="codexAuthMode === 'api-key'"
               :class="[
@@ -150,6 +144,21 @@
               @click="codexAuthMode = 'api-key'"
             >
               {{ t('keys.useKeyModal.openai.authModeApiKey') }}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              data-testid="codex-auth-mode-legacy"
+              :aria-checked="codexAuthMode === 'legacy'"
+              :class="[
+                'rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                codexAuthMode === 'legacy'
+                  ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+              ]"
+              @click="codexAuthMode = 'legacy'"
+            >
+              {{ t('keys.useKeyModal.openai.authModeLegacy') }}
             </button>
           </div>
           <div
@@ -320,7 +329,7 @@ import type { GroupPlatform } from '@/types'
 import { canvasUrl } from '@/constants/crossSites'
 import { chatboxImportLink, cherryStudioImportLink } from '@/utils/chatClientImport'
 import { supportsOneClickInstall } from '@/utils/oneClickInstall'
-import { CODEX_DEFAULT_MODEL, pickCodexDefaultModel } from '@/utils/codexStarterConfig'
+import { CODEX_DEFAULT_MODEL, codexStarterConfig, pickCodexDefaultModel } from '@/utils/codexStarterConfig'
 import OneClickInstallPanel from '@/components/keys/OneClickInstallPanel.vue'
 import {
   findCodexCatalogModel,
@@ -335,6 +344,8 @@ interface Props {
   baseUrl: string
   platform: GroupPlatform | null
   allowMessagesDispatch?: boolean
+  /** When this key last served a request; set = its setup already works. */
+  lastUsedAt?: string | null
 }
 
 interface Emits {
@@ -364,7 +375,7 @@ const copiedIndex = ref<number | null>(null)
 const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('claude')
 type CodexAuthMode = 'legacy' | 'api-key'
-const codexAuthMode = ref<CodexAuthMode>('legacy')
+const codexAuthMode = ref<CodexAuthMode>('api-key')
 type CodexModelManifestState = 'idle' | 'loading' | 'ready' | 'error'
 const codexModelManifestState = ref<CodexModelManifestState>('idle')
 const codexModelManifestContent = ref('')
@@ -416,12 +427,12 @@ const defaultClientTab = computed(() => {
 watch(() => props.platform, () => {
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
-  codexAuthMode.value = 'legacy'
+  codexAuthMode.value = 'api-key'
 }, { immediate: true })
 
 watch(() => props.show, (show) => {
   if (show) {
-    codexAuthMode.value = 'legacy'
+    codexAuthMode.value = 'api-key'
   } else {
     resetCodexModelManifest()
   }
@@ -1011,6 +1022,12 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
 
   const model = selectCodexCatalogModel(CODEX_DEFAULT_MODEL)
   const reasoningEffortLine = codexReasoningEffortTomlLine(model)
+
+  // By default the very file the dashboard guide offers as a download.
+  if (codexAuthMode.value === 'api-key') {
+    const content = codexStarterConfig(baseUrl, apiKey, model, reasoningEffortLine + codexModelCatalogTomlLine.value)
+    return buildOpenAICodexFileConfigs(configDir, content.trimEnd(), apiKey)
+  }
 
   // config.toml content
   const configContent = `model_provider = "OpenAI"

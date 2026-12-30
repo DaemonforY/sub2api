@@ -430,6 +430,17 @@ export default {
         copy: 'Copy invite link',
         more: 'Invite details'
       },
+      nextStep: {
+        reuseTitle: '✅ Active now, no new setup needed',
+        reuseBalance: 'Keep using your current API key and config file as they are; usage is billed to your balance.',
+        reuseSubscription: 'Keep using your current API key and config file as they are; chat and Codex requests use this subscription first. Images and videos are still billed by the key\'s own group.',
+        notWorking: 'Not working? Download a fresh config',
+        setupTitle: 'One step left: connect your tool',
+        setupNoKey: 'You haven\'t made a call with an API key yet. Follow the steps to download a config and start.',
+        setupPlatform: 'This plan is for {platform}, and your current keys are for other platforms. Create a key in a {platform} group to use it; your current keys and configs are not affected.',
+        setupAction: 'Set up',
+        createKey: 'Create key'
+      },
       failed: 'Payment Failed',
       backToRecharge: 'Back to Recharge',
       viewOrders: 'View Orders',

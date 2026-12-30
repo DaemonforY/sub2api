@@ -8,8 +8,9 @@ const getDashboardStats = vi.fn()
 const track = vi.fn()
 
 const starter = vi.fn()
+const list = vi.fn()
 const download = vi.fn()
-vi.mock('@/api/keys', () => ({ keysAPI: { starter: (...a: unknown[]) => starter(...a) } }))
+vi.mock('@/api/keys', () => ({ keysAPI: { starter: (...a: unknown[]) => starter(...a), list: (...a: unknown[]) => list(...a) } }))
 vi.mock('@/utils/codexStarterConfig', async () => {
   const actual = await vi.importActual<typeof import('@/utils/codexStarterConfig')>('@/utils/codexStarterConfig')
   return { ...actual, downloadTextFile: (...a: unknown[]) => download(...a) }
@@ -22,7 +23,7 @@ vi.mock('vue-i18n', async () => {
   return { ...actual, useI18n: () => ({ t: (k: string) => k }) }
 })
 
-function mountCard(props: Partial<{ userId: number; balance: number; apiKeys: number; requests: number }> = {}) {
+function mountCard(props: Partial<{ userId: number; balance: number; apiKeys: number; requests: number; setup: boolean }> = {}) {
   return mount(UserDashboardGetStarted, {
     props: { userId: 7, balance: 5, apiKeys: 0, requests: 0, ...props },
     global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }, Icon: true } }
@@ -36,6 +37,7 @@ describe('UserDashboardGetStarted', () => {
     getDashboardStats.mockReset()
     track.mockReset()
     starter.mockReset()
+    list.mockReset().mockResolvedValue({ items: [] })
     download.mockReset()
     starter.mockResolvedValue({ key: { id: 1, name: '我的第一个 Key', key: 'sk-starter' }, created: true })
     vi.useFakeTimers()
@@ -44,6 +46,41 @@ describe('UserDashboardGetStarted', () => {
 
   it('is not shown to users who already made calls', () => {
     expect(mountCard({ apiKeys: 1, requests: 12 }).find('[data-testid="dashboard-get-started"]').exists()).toBe(false)
+  })
+
+  it('lets people who already made calls get the config again, with the key they use', async () => {
+    list.mockResolvedValue({ items: [
+      { id: 1, name: 'claude', key: 'sk-claude', group_id: 9, group: { platform: 'anthropic' }, last_used_at: '2026-12-30T00:00:00Z' },
+      { id: 2, name: 'idle', key: 'sk-idle', group_id: 2, group: { platform: 'openai' }, last_used_at: null },
+      { id: 3, name: 'codex', key: 'sk-codex', group_id: 2, group: { platform: 'openai' }, last_used_at: '2026-12-29T00:00:00Z' }
+    ] })
+    const w = mountCard({ apiKeys: 3, requests: 12 })
+    await w.get('[data-testid="get-started-reopen"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="get-started-download"]').trigger('click')
+    expect(download.mock.calls[0][1]).toContain('experimental_bearer_token = "sk-codex"')
+    expect(starter).not.toHaveBeenCalled()
+
+    // Closing it leaves the way back in place.
+    await w.get('[data-testid="get-started-dismiss"]').trigger('click')
+    expect(w.find('[data-testid="dashboard-get-started"]').exists()).toBe(false)
+    expect(w.find('[data-testid="get-started-reopen"]').exists()).toBe(true)
+  })
+
+  it('does not hand a GPT config to a Claude-only account', async () => {
+    list.mockResolvedValue({ items: [{ id: 1, name: 'claude', key: 'sk-claude', group_id: 9, group: { platform: 'anthropic' }, last_used_at: null }] })
+    const w = mountCard({ apiKeys: 1, requests: 12, setup: true })
+    await flushPromises()
+    expect(w.find('[data-testid="get-started-again-key"]').exists()).toBe(true)
+    expect(w.find('[data-testid="get-started-download"]').exists()).toBe(false)
+  })
+
+  it('opens from a link even after the card was closed without a key', async () => {
+    markGuideStep('dismissed', 7)
+    const w = mountCard({ setup: true })
+    await flushPromises()
+    expect(starter).toHaveBeenCalledTimes(1)
+    expect(w.find('[data-testid="get-started-download"]').exists()).toBe(true)
   })
 
   it('makes a key for newcomers and walks them through Codex without a terminal', async () => {

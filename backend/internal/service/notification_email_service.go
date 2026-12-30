@@ -1342,6 +1342,7 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 <p>Hello {{recipient_name}},</p>
 <p>Your subscription for <strong>{{subscription_group}}</strong> has been activated for <strong>{{subscription_days}}</strong> days.</p>
 <p>Expiry time: <strong>{{expiry_time}}</strong></p>
+<p>Already using an API key for the same platform? No new setup is needed: keep your key and config file, and chat and Codex requests will use the subscription first.</p>
 <p>Order ID: {{order_id}}</p>`),
 		},
 		notificationEmailLocaleChinese: {
@@ -1350,6 +1351,7 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 <p>{{recipient_name}}，您好：</p>
 <p>您的 <strong>{{subscription_group}}</strong> 订阅已成功开通，有效期 <strong>{{subscription_days}}</strong> 天。</p>
 <p>到期时间：<strong>{{expiry_time}}</strong></p>
+<p>已经在用同平台的 API Key？不用重新配置，原来的 Key 和配置文件继续用就行，对话和 Codex 请求会自动先用订阅额度。</p>
 <p>订单号：{{order_id}}</p>`),
 		},
 	},
@@ -1402,6 +1404,7 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 <p>Hello {{recipient_name}},</p>
 <p>Your balance recharge of <strong>${{recharge_amount}}</strong> has been completed.</p>
 <p>Current balance: <strong>${{current_balance}}</strong></p>
+<p>No new setup is needed: keep using your current API key and config file.</p>
 <p>Order ID: {{order_id}}</p>`),
 		},
 		notificationEmailLocaleChinese: {
@@ -1410,7 +1413,8 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 <p>{{recipient_name}}，您好：</p>
 <p>您的余额充值 <strong>${{recharge_amount}}</strong> 已完成。</p>
 <p>当前余额：<strong>${{current_balance}}</strong></p>
-			<p>订单号：{{order_id}}</p>`),
+<p>已经在用的 API Key 和配置文件都不用改，继续用就行。</p>
+<p>订单号：{{order_id}}</p>`),
 		},
 	},
 	NotificationEmailEventGrowthWinback: {

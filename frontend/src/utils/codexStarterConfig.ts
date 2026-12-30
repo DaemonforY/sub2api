@@ -1,8 +1,8 @@
 /**
  * The Codex config.toml the dashboard's 「三步开始使用」 offers as a download, so setting up
  * Codex needs no terminal: download, drop it into the .codex folder, restart Codex.
- * Same provider block as the 「使用密钥」 dialog in API-key mode (the key travels in the file,
- * never in a URL); no model catalog line, since that file wouldn't exist yet.
+ * The 「使用密钥」 dialog shows this same file by default (the key travels in the file, never in a
+ * URL). No model catalog line unless that file was downloaded: Codex won't start without it.
  */
 
 export type DesktopOS = 'windows' | 'mac' | 'linux'
@@ -39,12 +39,13 @@ function tomlString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 }
 
-export function codexStarterConfig(baseUrl: string, apiKey: string, model = CODEX_DEFAULT_MODEL): string {
+/** extraLines: more top-level TOML lines, each ending in a newline. */
+export function codexStarterConfig(baseUrl: string, apiKey: string, model = CODEX_DEFAULT_MODEL, extraLines = ''): string {
   const base = baseUrl.replace(/\/v1\/?$/, '').replace(/\/+$/, '')
   return `model_provider = "OpenAI"
 model = "${tomlString(model)}"
 review_model = "${tomlString(model)}"
-disable_response_storage = true
+${extraLines}disable_response_storage = true
 network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 

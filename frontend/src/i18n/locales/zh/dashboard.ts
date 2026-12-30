@@ -177,9 +177,9 @@ export default {
       openai: {
         description: '将以下配置文件添加到 Codex CLI 配置目录中。',
         authModeTitle: 'Codex 认证模式',
-        authModeDescription: '兼容模式保留旧版 Codex 配置；API Key Mode 用于授权客户端图片执行器。',
+        authModeDescription: '推荐用 API Key 模式：只要一个 config.toml，和新手向导下载的是同一份。兼容模式多一个 auth.json，留给旧版 Codex。',
         authModeLegacy: '兼容模式',
-        authModeApiKey: 'API Key Mode',
+        authModeApiKey: 'API Key 模式（推荐）',
         authModeApiKeyRestartNotice: '保存此配置后，必须完全退出并重启 Codex Desktop 或 CLI，然后新建 task，让客户端重新构建工具注册表。',
         configTomlHint: '请确保以下内容位于 config.toml 文件的开头部分',
         note: '请确保配置目录存在。macOS/Linux 用户可运行 mkdir -p ~/.codex 创建目录。',
@@ -245,6 +245,10 @@ export default {
         description: '使用当前路由分组的完整模型目录配置 Codex。',
         configTomlHint: '先下载下方模型目录，再复制 config.toml，将两个文件保存到 Codex 配置目录后重启 Codex。',
         note: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+      },
+      inUse: {
+        title: '这个 Key 已经在正常使用',
+        description: '充值或购买同平台的订阅后不用重新配置，原来的配置文件继续用就行。只有换电脑、换工具或配置坏了，才需要下面的内容。'
       },
       codexModelCatalog: {
         title: 'Codex 模型目录',
@@ -1115,6 +1119,16 @@ export default {
 
   getStarted: {
     title: '三步开始使用',
+    again: {
+      barText: '换了电脑，或者配置改坏了？可以重新下载一份配置。充值、买订阅后不用重新配置。',
+      barAction: '重新配置',
+      title: '重新配置',
+      subtitle: '一键安装，或者手动下载配置文件替换原来的。',
+      usingKey: '使用你的 Key「{name}」，不会新建 Key，也不影响余额和订阅。',
+      failed: '没有找到可用的 Key。',
+      toKeys: '去「API 密钥」页查看',
+      close: '收起'
+    },
     subtitle: '打开 PowerShell（Windows）或终端（Mac）粘贴一行命令，就能在 Claude Code、Codex 和它们的桌面 App 里用上 HiveGPT，大约 3 分钟。',
     doneTitle: '接入成功',
     doneSubtitle: '已经收到你的第一次请求，之后的用量和费用都在「使用记录」里。',

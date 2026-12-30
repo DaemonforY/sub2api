@@ -454,6 +454,17 @@ export default {
         copy: '复制邀请链接',
         more: '查看邀请详情'
       },
+      nextStep: {
+        reuseTitle: '✅ 已生效，不用重新配置',
+        reuseBalance: '你正在用的 API Key 和配置文件都不用改，继续用就行，费用会从余额里扣。',
+        reuseSubscription: '你正在用的 API Key 和配置文件都不用改，对话和 Codex 请求会自动先用这个订阅的额度。画图、视频仍按 Key 所在分组计费。',
+        notWorking: '用不了？重新下载一份配置',
+        setupTitle: '还差一步：接入你的工具',
+        setupNoKey: '你还没有用 API Key 调用过，跟着步骤下载配置就能开始用。',
+        setupPlatform: '这次买的是 {platform} 套餐，你现有的 Key 是其他平台的。新建一个 {platform} 分组的 Key 就能用；原来的 Key 和配置不受影响。',
+        setupAction: '开始配置',
+        createKey: '创建 Key'
+      },
       failed: '支付失败',
       backToRecharge: '返回充值',
       viewOrders: '查看订单',
