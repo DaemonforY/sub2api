@@ -762,7 +762,8 @@ describe('UseKeyModal', () => {
     const unixConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(unixConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+    // Codex won't start when this points at a missing file, so nothing before the download.
+    expect(unixConfig).not.toContain('model_catalog_json')
     expect(unixConfig).toContain('env_key = "SUB2API_API_KEY"')
 
     await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
@@ -783,6 +784,7 @@ describe('UseKeyModal', () => {
     expect(loadedUnixConfig).toContain('model = "claude-opus-4-8"')
     expect(loadedUnixConfig).toContain('review_model = "claude-opus-4-8"')
     expect(loadedUnixConfig).not.toContain('model = "gpt-5.5"')
+    expect(loadedUnixConfig).not.toContain('model_catalog_json')
 
     const downloadButton = wrapper.findAll('button').find((button) =>
       button.text().includes('keys.useKeyModal.codexModelCatalog.download')
@@ -793,6 +795,12 @@ describe('UseKeyModal', () => {
     const downloadedBlob = saveAsMock.mock.calls[0]?.[0] as Blob
     expect(JSON.parse(await readBlobAsText(downloadedBlob))).toEqual(manifest)
 
+    await nextTick()
+    const downloadedUnixConfig = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('[model_providers.sub2api]'))
+    expect(downloadedUnixConfig).toContain('\nmodel_catalog_json = "codex-models.json"\n')
+
     const windowsTab = wrapper.findAll('nav[aria-label="Tabs"] button').find((button) => button.text().trim() === 'Windows')
     expect(windowsTab).toBeDefined()
     await windowsTab!.trigger('click')
@@ -801,9 +809,17 @@ describe('UseKeyModal', () => {
     const windowsConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(windowsConfig).toContain(
-      'model_catalog_json = "%userprofile%\\\\.codex\\\\codex-models.json"'
-    )
+    // Codex does not expand %userprofile%; a bare name resolves next to config.toml.
+    expect(windowsConfig).toContain('\nmodel_catalog_json = "codex-models.json"\n')
+    expect(windowsConfig).not.toContain('%userprofile%')
+
+    // A new key needs its own catalog.
+    await wrapper.setProps({ apiKey: 'sk-composite-other' })
+    await nextTick()
+    const otherKeyConfig = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('[model_providers.sub2api]'))
+    expect(otherKeyConfig).not.toContain('model_catalog_json')
   })
 
   it.each(['anthropic', 'gemini', 'antigravity', 'kimi', 'zhipu'] as const)(
@@ -839,7 +855,7 @@ describe('UseKeyModal', () => {
       const config = wrapper.findAll('pre code')
         .map((code) => code.text())
         .find((content) => content.includes('[model_providers.sub2api]'))
-      expect(config).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+      expect(config).not.toContain('model_catalog_json')
       expect(config).toContain('base_url = "https://example.com/v1"')
       expect(config).toContain('wire_api = "responses"')
     }
