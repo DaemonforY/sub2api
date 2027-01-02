@@ -1,0 +1,33 @@
+name: Apple container
+
+# Kept out of backend-ci.yml: GitHub sometimes has no macOS runner to give, which cancels the job
+# and would fail the whole CI run. It only runs when a file the test depends on changes.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'deploy/apple-container.sh'
+      - 'deploy/.env.example'
+      - 'deploy/tests/apple-container-test.sh'
+      - 'deploy/tests/fixtures/**'
+      - '.github/workflows/apple-container.yml'
+  pull_request:
+    paths:
+      - 'deploy/apple-container.sh'
+      - 'deploy/.env.example'
+      - 'deploy/tests/apple-container-test.sh'
+      - 'deploy/tests/fixtures/**'
+      - '.github/workflows/apple-container.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check apple-container.sh
+        run: |
+          /bin/bash -n deploy/apple-container.sh
+          /bin/bash deploy/tests/apple-container-test.sh
