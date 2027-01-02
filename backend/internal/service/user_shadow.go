@@ -19,8 +19,9 @@ import (
 // capped. Nothing here is exposed through user-facing APIs.
 
 const (
-	ShadowSourceAuto  = "auto"
-	ShadowSourceAdmin = "admin"
+	ShadowSourceAuto      = "auto"       // sign-up rule: linked to a banned or admin-restricted account
+	ShadowSourceAutoTrial = "auto_trial" // sign-up rule: second sign-up trial from the same browser; can still pay
+	ShadowSourceAdmin     = "admin"
 
 	SettingKeyGrowthShadowLinkedFlagged = "growth_shadow_linked_flagged" // 注册指纹与已封禁/静默账号相同时自动静默限制（默认开启）
 	SettingKeyGrowthShadowFreeDailyUSD  = "growth_shadow_free_daily_usd" // 静默限制账号每天可用的免费额度（美元）
@@ -60,6 +61,9 @@ type UserShadowRepository interface {
 	SpentSince(ctx context.Context, userID int64, since time.Time) (float64, error)
 	// FillSubscriptionDailyUsage raises the subscription's daily usage to at least limit.
 	FillSubscriptionDailyUsage(ctx context.Context, subscriptionID int64, limit float64) error
+	// RestoreSubscriptionDailyUsage undoes that for all the user's subscriptions: a full daily window
+	// goes back to what usage_logs says. Returns the groups of the subscriptions it changed.
+	RestoreSubscriptionDailyUsage(ctx context.Context, userID int64) ([]int64, error)
 	// NoteRiskEvent records (or appends to) the user's event for rule, for the admin.
 	NoteRiskEvent(ctx context.Context, userID int64, rule, detail string) error
 }
@@ -69,8 +73,8 @@ type ShadowChecker interface {
 	IsShadowed(userID int64) bool
 }
 
-// PaymentShadowGuard is the payment hook: restricted accounts can't create orders, and an order that
-// was paid anyway (created before the restriction) is fulfilled but noted for the admin.
+// PaymentShadowGuard is the payment hook: restricted accounts can't create orders (except the ones only
+// caught by the trial rule), and an order that was paid anyway is fulfilled but noted for the admin.
 type PaymentShadowGuard interface {
 	IsShadowed(userID int64) bool
 	BlocksPayment(ctx context.Context, userID int64) bool
@@ -205,7 +209,7 @@ func (s *UserShadowService) Shadow(ctx context.Context, userID int64, reason, so
 	if userID <= 0 {
 		return nil, ErrUserNotFound
 	}
-	if source != ShadowSourceAuto {
+	if source != ShadowSourceAuto && source != ShadowSourceAutoTrial {
 		source = ShadowSourceAdmin
 	}
 	v := UserShadow{UserID: userID, Reason: reason, Source: source, RelatedUserID: relatedUserID, CreatedBy: adminID, CreatedAt: s.now()}
@@ -222,7 +226,7 @@ func (s *UserShadowService) Shadow(ctx context.Context, userID int64, reason, so
 	return &v, nil
 }
 
-// Unshadow lifts the restriction.
+// Unshadow lifts the restriction and gives back the daily quota it had marked as used.
 func (s *UserShadowService) Unshadow(ctx context.Context, userID int64) error {
 	if err := s.repo.DeleteShadow(ctx, userID); err != nil {
 		return err
@@ -230,6 +234,7 @@ func (s *UserShadowService) Unshadow(ctx context.Context, userID int64) error {
 	s.mu.Lock()
 	delete(s.byUser, userID)
 	s.mu.Unlock()
+	s.restoreSubscriptions(ctx, userID)
 	return nil
 }
 
@@ -245,9 +250,12 @@ func (s *UserShadowService) freeDailyUSD(ctx context.Context) float64 {
 }
 
 // BlocksPayment: a restricted account that has never paid can't create payment orders while
-// 推广设置 says so (default on). One that has paid before can still renew.
+// 推广设置 says so (default on). One that has paid before can still renew. One that only took a second
+// sign-up trial in the same browser can always pay: often it's one person who signed in with the wrong
+// WeChat first, and once the money arrives the free-credit cap no longer applies to it.
 func (s *UserShadowService) BlocksPayment(ctx context.Context, userID int64) bool {
-	if !s.IsShadowed(userID) {
+	shadow, ok := s.Get(userID)
+	if !ok || shadow.Source == ShadowSourceAutoTrial {
 		return false
 	}
 	if s.growth != nil {
@@ -263,7 +271,9 @@ func (s *UserShadowService) BlocksPayment(ctx context.Context, userID int64) boo
 }
 
 // NotePaidWhileShadowed leaves a risk event when money arrives for a restricted account (an order
-// created before the restriction): the order is fulfilled as usual, the admin decides what's next.
+// created before the restriction, or one the trial rule lets through): the order is fulfilled as usual,
+// the admin decides what's next. The free-credit cap ends here, so the daily quota it had marked as used
+// is given back: a plan bought for the same group extends that very subscription.
 func (s *UserShadowService) NotePaidWhileShadowed(ctx context.Context, userID, orderID int64, paidAmount float64) {
 	if !s.IsShadowed(userID) {
 		return
@@ -271,6 +281,31 @@ func (s *UserShadowService) NotePaidWhileShadowed(ctx context.Context, userID, o
 	detail := fmt.Sprintf("静默限制期间订单 #%d 到账 ¥%.2f，已照常履约", orderID, paidAmount)
 	if err := s.repo.NoteRiskEvent(ctx, userID, RiskRuleShadowPaid, detail); err != nil {
 		logger.LegacyPrintf("service.user_shadow", "[Shadow] note paid order %d of user %d failed: %v", orderID, userID, err)
+	}
+	s.paid.Delete(userID) // don't keep capping on a "never paid" cached before this payment
+	if paid, err := s.hasRealPayment(ctx, userID); err == nil && paid {
+		s.restoreSubscriptions(ctx, userID)
+	}
+}
+
+// restoreSubscriptions undoes fillSubscription. Best effort: the daily rollover clears it anyway.
+func (s *UserShadowService) restoreSubscriptions(ctx context.Context, userID int64) {
+	groupIDs, err := s.repo.RestoreSubscriptionDailyUsage(ctx, userID)
+	if err != nil {
+		logger.LegacyPrintf("service.user_shadow", "[Shadow] restore daily usage of user %d failed: %v", userID, err)
+		return
+	}
+	for _, groupID := range groupIDs {
+		s.invalidateSubscription(ctx, userID, groupID)
+	}
+}
+
+func (s *UserShadowService) invalidateSubscription(ctx context.Context, userID, groupID int64) {
+	if s.billingCache != nil {
+		_ = s.billingCache.InvalidateSubscription(ctx, userID, groupID)
+	}
+	if s.subs != nil {
+		s.subs.InvalidateSubCache(userID, groupID)
 	}
 }
 
@@ -334,10 +369,5 @@ func (s *UserShadowService) fillSubscription(ctx context.Context, userID int64, 
 	}
 	// The handler builds the user's error message from this object.
 	sub.DailyUsageUSD = limit
-	if s.billingCache != nil {
-		_ = s.billingCache.InvalidateSubscription(ctx, userID, group.ID)
-	}
-	if s.subs != nil {
-		s.subs.InvalidateSubCache(userID, group.ID)
-	}
+	s.invalidateSubscription(ctx, userID, group.ID)
 }

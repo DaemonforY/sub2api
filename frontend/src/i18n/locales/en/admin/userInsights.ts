@@ -129,6 +129,7 @@ export default {
       shadowReason: 'Reason: {reason}',
       shadowSource: {
         auto: 'Sign-up rules',
+        auto_trial: 'Sign-up rules (repeat trial, can pay)',
         admin: 'Admin'
       },
       shadowMeta: '{source} · {time}',

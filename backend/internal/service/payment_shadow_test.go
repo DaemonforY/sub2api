@@ -83,3 +83,39 @@ func TestToPaid_OrderPaidBeforeRestrictionIsStillFulfilled(t *testing.T) {
 	require.Contains(t, shadowRepo.notes[0], RiskRuleShadowPaid)
 	require.Contains(t, shadowRepo.notes[0], "¥199.00")
 }
+
+// A repeat sign-up trial in one browser (often one person with two WeChats) caps free credit but lets the
+// account pay; the payment ends the cap at once, including the daily quota it had marked as used.
+func TestRepeatTrialAccount_CanPayAndThenIsServed(t *testing.T) {
+	ctx := context.Background()
+	shadow, repo := newShadowServiceForTest(growthForTest(nil))
+	_, err := shadow.Shadow(ctx, 72, "30 天内同浏览器的账号 #71 已领过注册试用", ShadowSourceAutoTrial, nil, nil)
+	require.NoError(t, err)
+	v, ok := shadow.Get(72)
+	require.True(t, ok)
+	require.Equal(t, ShadowSourceAutoTrial, v.Source)
+	require.False(t, shadow.BlocksPayment(ctx, 72))
+
+	// Free credit is still capped (this also caches "never paid").
+	limit := 25.0
+	group := &Group{ID: 8, DailyLimitUSD: &limit}
+	repo.spent[72] = 0.31
+	require.Equal(t, ErrDailyLimitExceeded, shadow.CheckFreeCredit(ctx, 72, true, group, &UserSubscription{ID: 72, UserID: 72, GroupID: 8, DailyUsageUSD: 0.3}))
+	require.Equal(t, 25.0, repo.filled[72])
+
+	// A note without real money behind it gives nothing back.
+	shadow.NotePaidWhileShadowed(ctx, 72, 1, 10)
+	require.Empty(t, repo.restored)
+
+	repo.paid[72] = true
+	shadow.NotePaidWhileShadowed(ctx, 72, 2, 60)
+	require.Equal(t, []int64{72}, repo.restored)
+	require.NoError(t, shadow.CheckFreeCredit(ctx, 72, true, group, &UserSubscription{ID: 72, UserID: 72, GroupID: 8, DailyUsageUSD: 0.3}), "served right away, not after the cache expires")
+
+	// An admin who restricts it by hand does block payments.
+	repo.paid[72] = false
+	shadow.paid.Delete(int64(72))
+	_, err = shadow.Shadow(ctx, 72, "farm", ShadowSourceAdmin, nil, nil)
+	require.NoError(t, err)
+	require.True(t, shadow.BlocksPayment(ctx, 72))
+}

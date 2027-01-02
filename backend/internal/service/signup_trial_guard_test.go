@@ -78,6 +78,7 @@ type userShadowRepoFake struct {
 	paid     map[int64]bool
 	spent    map[int64]float64
 	filled   map[int64]float64
+	restored []int64 // users whose daily usage was given back
 	spentErr error
 	notes    []string
 }
@@ -115,6 +116,10 @@ func (r *userShadowRepoFake) NoteRiskEvent(_ context.Context, userID int64, rule
 func (r *userShadowRepoFake) FillSubscriptionDailyUsage(_ context.Context, subID int64, limit float64) error {
 	r.filled[subID] = limit
 	return nil
+}
+func (r *userShadowRepoFake) RestoreSubscriptionDailyUsage(_ context.Context, userID int64) ([]int64, error) {
+	r.restored = append(r.restored, userID)
+	return []int64{8}, nil
 }
 
 func growthForTest(mutate func(*GrowthSettings)) *GrowthService {
@@ -168,7 +173,8 @@ func TestSignupTrialGuard_SameBrowserAsTrialIsRestricted(t *testing.T) {
 	require.Contains(t, reason, "同浏览器的账号 #1")
 	v, ok := shadow.Get(2)
 	require.True(t, ok)
-	require.Equal(t, ShadowSourceAuto, v.Source)
+	require.Equal(t, ShadowSourceAutoTrial, v.Source)
+	require.False(t, shadow.BlocksPayment(context.Background(), 2), "a repeat trial alone never stands between a user and paying")
 	require.True(t, repo.rows[1].TrialGranted, "the restricted account still gets the trial, so nothing looks different")
 
 	*now = now.AddDate(0, 0, 31)
@@ -203,6 +209,9 @@ func TestSignupTrialGuard_LinkedToBannedOrAdminRestricted(t *testing.T) {
 	v, ok := shadow.Get(61)
 	require.True(t, ok)
 	require.Equal(t, int64(48), *v.RelatedUserID)
+	require.Equal(t, ShadowSourceAuto, v.Source)
+	require.True(t, shadow.BlocksPayment(ctx, 61), "linked to a banned account: still can't pay")
+	require.True(t, shadow.BlocksPayment(ctx, 62), "linked to an admin-restricted account: still can't pay")
 
 	// Same /24 as a banned account only counts within 30 days of its sign-up.
 	require.Empty(t, g.Inspect(signupCtx("visitor-fresh001", "203.0.113.55"), 63, true), "60 days later: shared IP alone is not enough")

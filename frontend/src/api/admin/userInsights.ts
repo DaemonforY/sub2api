@@ -134,7 +134,7 @@ export interface InsightsAttribution {
 export interface UserShadow {
   user_id: number
   reason: string
-  /** auto (sign-up rules) | admin */
+  /** auto (linked to a flagged account) | auto_trial (second trial in one browser; can pay) | admin */
   source: string
   related_user_id?: number
   created_by?: number

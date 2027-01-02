@@ -86,3 +86,31 @@ func (r *userShadowRepository) FillSubscriptionDailyUsage(ctx context.Context, s
 		subscriptionID, limit)
 	return err
 }
+
+// RestoreSubscriptionDailyUsage only touches windows at or over the group's daily limit (what
+// FillSubscriptionDailyUsage leaves) and only ever lowers them, to the cost logged since the window began.
+func (r *userShadowRepository) RestoreSubscriptionDailyUsage(ctx context.Context, userID int64) ([]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `
+UPDATE user_subscriptions us SET daily_usage_usd = logged.spent, updated_at = NOW()
+FROM (SELECT s.id, COALESCE((SELECT SUM(l.actual_cost) FROM usage_logs l
+                             WHERE l.subscription_id = s.id AND l.created_at >= s.daily_window_start), 0) AS spent
+      FROM user_subscriptions s
+      JOIN groups g ON g.id = s.group_id
+      WHERE s.user_id = $1 AND s.deleted_at IS NULL AND s.daily_window_start IS NOT NULL
+        AND g.daily_limit_usd > 0 AND s.daily_usage_usd >= g.daily_limit_usd) logged
+WHERE us.id = logged.id AND us.daily_usage_usd > logged.spent
+RETURNING us.group_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var groupIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		groupIDs = append(groupIDs, id)
+	}
+	return groupIDs, rows.Err()
+}

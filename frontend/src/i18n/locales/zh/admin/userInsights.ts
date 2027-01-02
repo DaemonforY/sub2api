@@ -129,6 +129,7 @@ export default {
       shadowReason: '原因：{reason}',
       shadowSource: {
         auto: '注册规则自动',
+        auto_trial: '注册规则自动（重复领试用，可付款）',
         admin: '管理员'
       },
       shadowMeta: '{source} · {time}',

@@ -108,7 +108,8 @@ func matchWay(m FingerprintMatch) string {
 // Inspect records userID's sign-up and silently restricts it when
 //   - it has the same browser as a banned or admin-restricted account (90 days), or the same IP
 //     prefix as one (30 days);
-//   - it has the same browser as an account that got the sign-up trial within the window.
+//   - it has the same browser as an account that got the sign-up trial within the window (this one can
+//     still pay online, see UserShadowService.BlocksPayment).
 //
 // A shared IP alone with a trial account (a school lab, an office, a carrier pool) never restricts:
 // the risk monitor only reports it. Returns the reason ("" when nothing matched); lookup errors never
@@ -119,7 +120,7 @@ func (g *SignupTrialGuard) Inspect(ctx context.Context, userID int64, wantsTrial
 	}
 	client := signupClientFrom(ctx)
 	fp := SignupFingerprint{UserID: userID, VisitorID: signupVisitorID(client.VisitorID), IPPrefix: signupIPPrefix(client.IP), TrialGranted: wantsTrial}
-	reason, related := "", int64(0)
+	reason, related, source := "", int64(0), ShadowSourceAuto
 	if fp.VisitorID != "" || fp.IPPrefix != "" {
 		days, linkedFlagged := g.settings(ctx)
 		now := g.now()
@@ -141,6 +142,7 @@ func (g *SignupTrialGuard) Inspect(ctx context.Context, userID int64, wantsTrial
 				logger.LegacyPrintf("service.signup_trial", "[SignupTrial] trial lookup for user %d failed: %v", userID, err)
 			} else if m.UserID > 0 {
 				reason, related = fmt.Sprintf("%d 天内同浏览器的账号 #%d 已领过注册试用", days, m.UserID), m.UserID
+				source = ShadowSourceAutoTrial
 			}
 		}
 	}
@@ -148,7 +150,7 @@ func (g *SignupTrialGuard) Inspect(ctx context.Context, userID int64, wantsTrial
 		logger.LegacyPrintf("service.signup_trial", "[SignupTrial] save fingerprint for user %d failed: %v", userID, err)
 	}
 	if reason != "" && g.shadow != nil {
-		if _, err := g.shadow.Shadow(ctx, userID, reason, ShadowSourceAuto, &related, nil); err != nil {
+		if _, err := g.shadow.Shadow(ctx, userID, reason, source, &related, nil); err != nil {
 			logger.LegacyPrintf("service.signup_trial", "[SignupTrial] restrict user %d failed: %v", userID, err)
 		}
 	}

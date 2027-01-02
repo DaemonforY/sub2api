@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
@@ -290,6 +291,27 @@ func TestUserRiskRepository(t *testing.T) {
 	require.Len(t, p.Subscriptions, 1)
 	require.True(t, p.Subscriptions[0].Free)
 
+	// Giving the filled day back: down to what was logged since the window began, and only once.
+	trialKey := mustCreateApiKey(t, integrationEntClient, &service.APIKey{UserID: trial.ID, Key: "sk-rk-trial-" + sfx})
+	windowStart := time.Now().Add(-2 * time.Hour)
+	require.NoError(t, integrationEntClient.UserSubscription.UpdateOneID(sub.ID).SetDailyWindowStart(windowStart).Exec(ctx))
+	for i, l := range []struct {
+		cost float64
+		at   time.Time
+	}{{0.3, windowStart.Add(time.Hour)}, {5, windowStart.Add(-time.Hour)}} {
+		_, err = integrationEntClient.UsageLog.Create().SetUserID(trial.ID).SetAPIKeyID(trialKey.ID).SetAccountID(acc.ID).SetGroupID(grp.ID).
+			SetSubscriptionID(sub.ID).SetRequestID(fmt.Sprintf("rk-restore-%d-%s", i, sfx)).SetModel("gpt-5").
+			SetTotalCost(l.cost).SetActualCost(l.cost).SetCreatedAt(l.at).Save(ctx)
+		require.NoError(t, err)
+	}
+	restored, err := shadowRepo.RestoreSubscriptionDailyUsage(ctx, trial.ID)
+	require.NoError(t, err)
+	require.Equal(t, []int64{grp.ID}, restored)
+	require.InDelta(t, 0.3, querySingleFloat(t, ctx, integrationEntClient, `SELECT daily_usage_usd FROM user_subscriptions WHERE id = $1`, sub.ID), 1e-9)
+	restored, err = shadowRepo.RestoreSubscriptionDailyUsage(ctx, trial.ID)
+	require.NoError(t, err)
+	require.Empty(t, restored, "a window under the limit is left alone")
+
 	// A late payment is noted on one event per user, newest first.
 	require.NoError(t, shadowRepo.NoteRiskEvent(ctx, payer.ID, service.RiskRuleShadowPaid, "order #1"))
 	require.NoError(t, shadowRepo.NoteRiskEvent(ctx, payer.ID, service.RiskRuleShadowPaid, "order #2"))
@@ -297,6 +319,23 @@ func TestUserRiskRepository(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, "order #2；order #1", listed[0].Detail)
+
+	// Migration 331 moves only the repeat-trial rows to their own source.
+	require.NoError(t, shadowRepo.UpsertShadow(ctx, service.UserShadow{UserID: autoA.ID, Reason: "30 天内同浏览器的账号 #71 已领过注册试用", Source: service.ShadowSourceAuto}))
+	require.NoError(t, shadowRepo.UpsertShadow(ctx, service.UserShadow{UserID: autoB.ID, Reason: "注册时与已封禁账号 #43 同浏览器", Source: service.ShadowSourceAuto}))
+	migration, err := migrations.FS.ReadFile("331_user_shadow_trial_source.sql")
+	require.NoError(t, err)
+	_, err = integrationDB.ExecContext(ctx, string(migration))
+	require.NoError(t, err)
+	all, err = shadowRepo.ListShadows(ctx)
+	require.NoError(t, err)
+	sources := map[int64]string{}
+	for _, v := range all {
+		sources[v.UserID] = v.Source
+	}
+	require.Equal(t, service.ShadowSourceAutoTrial, sources[autoA.ID])
+	require.Equal(t, service.ShadowSourceAuto, sources[autoB.ID])
+	require.Equal(t, service.ShadowSourceAdmin, sources[inviter.ID])
 
 	require.NoError(t, shadowRepo.DeleteShadow(ctx, inviter.ID))
 }

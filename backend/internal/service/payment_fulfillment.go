@@ -187,8 +187,8 @@ func (s *PaymentService) toPaid(ctx context.Context, o *dbent.PaymentOrder, trad
 	return s.executeFulfillment(ctx, o.ID)
 }
 
-// noteIfShadowed: money arrived for a 静默限制 account (the order predates the restriction). It is
-// fulfilled as usual; the audit log and a risk event tell the admin.
+// noteIfShadowed: money arrived for a 静默限制 account (the order predates the restriction, or the trial
+// rule lets it pay). It is fulfilled as usual; the audit log and a risk event tell the admin.
 func (s *PaymentService) noteIfShadowed(ctx context.Context, o *dbent.PaymentOrder, paid float64) {
 	if s.shadow == nil || o == nil || !s.shadow.IsShadowed(o.UserID) {
 		return

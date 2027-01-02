@@ -63,8 +63,10 @@ func TestUserShadow_FreeCreditCapLooksLikeANormalLimit(t *testing.T) {
 	repo.paid[7] = false
 	svc.paid.Delete(int64(7))
 	require.Error(t, svc.CheckFreeCredit(ctx, 7, false, nil, nil))
+	require.Empty(t, repo.restored)
 	require.NoError(t, svc.Unshadow(ctx, 7))
 	require.NoError(t, svc.CheckFreeCredit(ctx, 7, false, nil, nil))
+	require.Equal(t, []int64{7}, repo.restored, "the day's quota marked as used is given back")
 }
 
 func TestUserShadow_ReasonRequiredAndReload(t *testing.T) {
